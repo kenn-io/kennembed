@@ -13,6 +13,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Build and check the dashboard
+        working-directory: web
+        shell: bash
+        run: bun install --frozen-lockfile && bun test && bun run check && bun run build
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod

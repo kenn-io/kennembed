@@ -1,6 +1,6 @@
 /.local/
 /kennembed
 /web/node_modules/
-/web/dist/
+/web/static/app/
 /go.work*
 /gotestsum/
