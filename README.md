@@ -7,7 +7,7 @@ faces. Installed models work offline.
 Kennembed was extracted from [Kit](https://github.com/kenn-io/kit/tree/500523f70281e9728953af921b9f71517464a689/kennembed).
 It shares the protocol 2 runtime directory, configuration and model caches.
 Kit still provides the Go client, installer and discovery packages. Direct
-server users import `github.com/kenn-io/kennembed/embedserver`.
+server users import `go.kenn.io/kennembed/embedserver`.
 
 See the [installation guide](https://github.com/kenn-io/kit/blob/main/docs/kennembed.md),
 [HTTP contract](openapi.json) and [model comparison](https://github.com/kenn-io/kit/blob/main/docs/embedding-models.md).
@@ -65,7 +65,38 @@ shutdown. Known client labels from the optional `X-Kenn-App` header and
 built-in model titles group the counts. Unknown names are grouped together.
 This history contains no document text, queries, vectors or custom model
 paths. CLI benchmark output includes your sample and should be treated as
-private. No telemetry is uploaded.
+private. Export is off by default.
+
+## OpenTelemetry
+
+Set the standard exporter variables on the server process before starting it.
+This example exports traces and sends metrics every ten seconds to a local
+OTLP receiver. Set `OTEL_SDK_DISABLED=true` to disable both.
+
+```sh
+OTEL_SERVICE_NAME=kennembed \
+OTEL_METRICS_EXPORTER=otlp OTEL_TRACES_EXPORTER=otlp \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+OTEL_METRIC_EXPORT_INTERVAL=10000 kennembed serve
+```
+
+Choose either signal independently. For gRPC, use `grpc` and the receiver’s
+gRPC endpoint. An existing server keeps its startup settings. The web and
+terminal clients do not reconfigure it. Embedded Go applications supply
+their own OpenTelemetry providers.
+
+- Graph `kennembed.request.duration` (seconds) by `kennembed.client`,
+  `kennembed.model` and `kennembed.failed`. The same labels apply to counts
+  of requests, inputs, tokens, vectors and float32 bytes (`kennembed.vector.size`).
+- Compare `kennembed.process.cpu.time` and `kennembed.gpu.batch.time`
+  (cumulative seconds) with `kennembed.process.memory` (resident bytes).
+  On supported devices, `kennembed.device.memory` is VRAM in bytes and
+  `kennembed.device.utilization` is a fraction from 0 to 1.
+- Trace individual embedding requests and the encode calls within a trial.
+  Span names use fixed routes. Custom paths and client labels collapse into
+  common groups. Inputs, queries, vectors and raw errors stay out of exports.
+  Configure credentials and resource attributes only for a trusted collector.
 
 ## Build from source
 

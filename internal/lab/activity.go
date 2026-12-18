@@ -17,6 +17,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 	"go.kenn.io/kit/embedlocal"
+	"go.opentelemetry.io/otel"
 )
 
 type Usage struct {
@@ -51,6 +52,7 @@ type Resident struct {
 // Keep only aggregate measurements. No caller-provided model paths, request
 // bodies, query strings, application names or vectors enter the database.
 type History struct {
+	metrics instruments
 	mu      sync.Mutex
 	db      *sql.DB
 	hours   []Hour
@@ -78,7 +80,7 @@ func Open(ctx context.Context, dir string) (*History, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	h := &History{db: db, dirty: map[int64]bool{}, done: make(chan struct{})}
+	h := &History{metrics: newInstruments(otel.Meter(Scope)), db: db, dirty: map[int64]bool{}, done: make(chan struct{})}
 	if err = h.restore(ctx); err != nil {
 		// A corrupt or unwritable history must not prevent inference.
 		db.Close()
@@ -133,7 +135,7 @@ func (h *History) bucket() *Hour {
 	return &h.hours[len(h.hours)-1]
 }
 
-func (h *History) Record(app, model string, u Usage) {
+func (h *History) Record(ctx context.Context, app, model string, u Usage) {
 	switch app {
 	case "agentsview", "docbank", "kata", "msgvault", "benchmark", "forge":
 	default:
@@ -146,6 +148,7 @@ func (h *History) Record(app, model string, u Usage) {
 	if model == embedlocal.FaceModel {
 		title = "Faces"
 	}
+	h.metrics.record(ctx, app, title, u)
 	key := app + " / " + title
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -164,6 +167,7 @@ func (h *History) Record(app, model string, u Usage) {
 // GPUTime counts elapsed batch time once per native call, never once per
 // waiting request. Parallel batches can sum to more than wall time.
 func (h *History) GPUTime(d time.Duration) {
+	h.metrics.batch(d)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.gpuTime += d
@@ -227,6 +231,7 @@ func (h *History) tick(ctx context.Context) {
 	defer h.mu.Unlock()
 	delta := now.CPUSeconds - h.current.CPUSeconds
 	h.current = now
+	h.metrics.sample(ctx, now, delta)
 	if delta <= 0 && len(h.dirty) == 0 {
 		return
 	}

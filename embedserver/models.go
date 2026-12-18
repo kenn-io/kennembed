@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kenn-io/kennembed/internal/lab"
+	"go.kenn.io/kennembed/internal/lab"
 
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal/embedassets"

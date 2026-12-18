@@ -15,9 +15,9 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/kenn-io/kennembed/embedserver"
-	"github.com/kenn-io/kennembed/internal/lab"
 	"github.com/spf13/cobra"
+	"go.kenn.io/kennembed/embedserver"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/embedlocal"
 )
 

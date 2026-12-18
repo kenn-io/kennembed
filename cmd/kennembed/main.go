@@ -16,8 +16,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
-	"github.com/kenn-io/kennembed/embedserver"
-	"github.com/kenn-io/kennembed/internal/gpuprobe"
+	"go.kenn.io/kennembed/embedserver"
+	"go.kenn.io/kennembed/internal/gpuprobe"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
 )
@@ -29,6 +29,12 @@ func main() {
 func start(args []string, serve func(context.Context, embedserver.Options) error) int {
 	return run(args, func(ctx context.Context, opts embedserver.Options) error {
 		applyCores()
+		stop, err := startTelemetry(ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "kennembed:", err)
+			return err
+		}
+		defer stop()
 		opts.OnCPUText = lowerToBackground
 		return serve(ctx, opts)
 	})

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kenn-io/kennembed/internal/embedtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/embedtest"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"

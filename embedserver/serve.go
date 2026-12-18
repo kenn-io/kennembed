@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kenn-io/kennembed/internal/lab"
-	"github.com/kenn-io/kennembed/web"
+	"go.kenn.io/kennembed/internal/lab"
+	"go.kenn.io/kennembed/web"
 
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
@@ -177,7 +177,10 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					return
 				}
 				defer work.release()
-				defer dash.record(r.Header.Get("X-Kenn-App"), work, time.Now())
+				traced, span := traceRequest(r)
+				defer span.End()
+				r = traced
+				defer dash.record(r.Context(), r.Header.Get("X-Kenn-App"), work, time.Now())
 				r = r.WithContext(context.WithValue(r.Context(), reservationKey{}, work))
 			}
 			if strings.HasPrefix(r.URL.Path, "/v1/models/") {
@@ -188,19 +191,21 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 			case "/api/activity", "/api/models", "/api/benchmark":
 				w.Header().Set("Cache-Control", "no-store")
 				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
-					http.Error(w, "same origin required", 403)
+					http.Error(w, "same origin required", http.StatusForbidden)
 					return
 				}
 				if r.URL.Path == "/api/benchmark" {
 					if r.Method != http.MethodPost {
-						http.Error(w, "POST required", 405)
+						http.Error(w, "POST required", http.StatusMethodNotAllowed)
 						return
 					}
-					dash.compare(w, r)
+					traced, span := traceRequest(r)
+					defer span.End()
+					dash.compare(w, traced)
 					return
 				}
 				if r.Method != http.MethodGet {
-					http.Error(w, "GET required", 405)
+					http.Error(w, "GET required", http.StatusMethodNotAllowed)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
