@@ -237,7 +237,9 @@ func TestChatCancellationHoldsReader(t *testing.T) {
 			return run(h, n, flag, out)
 		}
 		done := make(chan error, 2)
-		start := func(ctx context.Context) { go func() { _, err := m.chat(ctx, "hello", nil, 1); done <- err }() }
+		start := func(ctx context.Context) {
+			go func() { _, err := m.chat(ctx, readers[0], "hello", nil, 1); done <- err }()
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		start(ctx)
 		flag := <-entered
@@ -254,4 +256,25 @@ func TestChatCancellationHoldsReader(t *testing.T) {
 		close(release)
 		require.NoError(t, <-done)
 	})
+}
+
+func TestChatReaderModelsEvict(t *testing.T) {
+	m := openTestModels(t)
+	m.setLimits(Limits{})
+	defer func() { require.NoError(t, m.Close()) }()
+	fakeReader(m)
+	original := m.openReader
+	var loaded []string
+	m.openReader = func(ctx context.Context, env engineEnv) (*reader, error) {
+		loaded = append(loaded, env.modelName)
+		return original(ctx, env)
+	}
+	for _, name := range []string{visionModel, ocrModel, visionModel} {
+		ctx, release := chatRequestContext(t, 0)
+		w := chatPost(ctx, m, strings.Replace(chatBody, visionModel, name, 1))
+		release()
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"model":"`+name+`"`)
+	}
+	require.Equal(t, []string{visionModel, ocrModel, visionModel}, loaded)
 }

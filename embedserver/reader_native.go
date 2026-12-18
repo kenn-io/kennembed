@@ -27,7 +27,11 @@ func readerDevice(api *llamaAPI, env engineEnv, name string, prior error) (llama
 }
 
 func openReader(ctx context.Context, env engineEnv) (*reader, error) {
-	model, projector, err := resolveVision(ctx, env.library, false)
+	readerSpec, ok := readerFor(env.modelName)
+	if !ok {
+		return nil, errors.New("unknown reader")
+	}
+	model, projector, err := resolveVision(ctx, env.library, env.dir, readerSpec, env.offline)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +70,11 @@ func openReader(ctx context.Context, env engineEnv) (*reader, error) {
 		if dev.isCPU {
 			gpu = 0
 		}
-		native := shim.readerOpen(handle, projector, gpu, int32(threads), readerContext)
+		var imageFirst int32
+		if readerSpec.imageFirst {
+			imageFirst = 1
+		}
+		native := shim.readerOpen(handle, projector, gpu, int32(threads), readerContext, imageFirst)
 		if native != 0 {
 			return &reader{shim, native, dev, func() { api.freeModel(handle) }}, nil
 		}

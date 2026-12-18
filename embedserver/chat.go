@@ -80,7 +80,7 @@ func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
 }
 
 type chatEngine interface {
-	chat(context.Context, string, []byte, int) (completion, error)
+	chat(context.Context, readerSpec, string, []byte, int) (completion, error)
 }
 
 func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
@@ -98,7 +98,8 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 		writeError(w, 400, "invalid_request", err.Error())
 		return
 	}
-	if req.Model != visionModel || len(req.Messages) != 1 || req.Messages[0].Role != "user" {
+	spec, known := readerFor(req.Model)
+	if !known || len(req.Messages) != 1 || req.Messages[0].Role != "user" {
 		writeError(w, 400, "invalid_request", "expected the vision model and one user message")
 		return
 	}
@@ -132,7 +133,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 		writeError(w, 424, "model_unavailable", "reader unavailable")
 		return
 	}
-	result, err := reader.chat(r.Context(), text, raw, limit)
+	result, err := reader.chat(r.Context(), spec, text, raw, limit)
 	if err != nil {
 		if r.Context().Err() != nil || writeLimitError(w, r, err) {
 			return

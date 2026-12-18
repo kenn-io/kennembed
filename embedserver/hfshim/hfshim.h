@@ -47,7 +47,7 @@ KENN_HF_API int kenn_hf_resolve_vision(const char * ref, int offline, const int3
 struct kenn_reader;
 struct llama_model;
 struct ggml_backend_device;
-KENN_HF_API struct kenn_reader * kenn_reader_open(struct llama_model * model, const char * projector, struct ggml_backend_device * gpu, int threads, int context);
+KENN_HF_API struct kenn_reader * kenn_reader_open(struct llama_model * model, const char * projector, struct ggml_backend_device * gpu, int threads, int context, int image_first);
 KENN_HF_API int kenn_reader_prepare(struct kenn_reader * reader, const char * text, const unsigned char * image, size_t size);
 KENN_HF_API int kenn_reader_run(struct kenn_reader * reader, int limit, const int32_t * cancel, char ** output);
 KENN_HF_API void kenn_reader_close(struct kenn_reader * reader);

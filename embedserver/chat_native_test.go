@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal/embedgpu"
 )
 
 func imageMessage(t *testing.T, prompt string, data []byte) string {
@@ -34,7 +35,9 @@ func TestNativeVision(t *testing.T) {
 	m.setLimits(Limits{})
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	start := time.Now()
-	r, err := m.openReader(t.Context(), m.env)
+	env := m.env
+	env.modelName = visionModel
+	r, err := m.openReader(t.Context(), env)
 	require.NoError(t, err)
 	t.Log("cold load", time.Since(start), r.device.placement())
 	m.openReader = func(context.Context, engineEnv) (*reader, error) { return r, nil }
@@ -86,6 +89,60 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 	t.Log("input tokens at pixel cap", n)
 	require.Positive(t, n)
 	require.LessOrEqual(t, n+2048, int32(readerContext))
-	_, err = m.chat(t.Context(), strings.Repeat(" word", readerContext), sign, 1)
+	_, err = m.chat(t.Context(), readers[0], strings.Repeat(" word", readerContext), sign, 1)
 	require.ErrorIs(t, err, errContextLength)
+}
+
+func TestNativeOCR(t *testing.T) {
+	library := os.Getenv("KIT_EMBED_TEST_LIBRARY")
+	if library == "" || os.Getenv("KIT_EMBED_TEST_OCR") != "1" {
+		t.Skip("set KIT_EMBED_TEST_LIBRARY and KIT_EMBED_TEST_OCR=1")
+	}
+	dir := os.Getenv("KIT_EMBED_TEST_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	m, err := openModelsContext(t.Context(), dir, library, "", os.Stderr)
+	require.NoError(t, err)
+	if os.Getenv("KIT_EMBED_TEST_OCR_CPU") == "1" {
+		m.env.probe = embedgpu.Report{}
+	}
+	m.setLimits(Limits{})
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	env := m.env
+	env.modelName = ocrModel
+	start := time.Now()
+	r, err := m.openReader(t.Context(), env)
+	require.NoError(t, err)
+	t.Log("cold load", time.Since(start), r.device.placement())
+	m.openReader = func(context.Context, engineEnv) (*reader, error) { return r, nil }
+	for _, tc := range []struct {
+		file, media string
+		want        []string
+	}{
+		{"testdata/sign.jpg", "jpeg", []string{"MARKET"}},
+		{"testdata/screenshot.png", "png", []string{"Quarterly invoice 48213", "Settings > Notifications"}},
+	} {
+		data, err := os.ReadFile(tc.file)
+		require.NoError(t, err)
+		n := r.shim.readerPrepare(r.handle, "Text Recognition:", &data[0], uintptr(len(data)))
+		t.Log(tc.file, "input tokens", n)
+		require.Positive(t, n)
+		require.LessOrEqual(t, n+4096, int32(readerContext))
+		body := strings.Replace(imageMessage(t, "Text Recognition:", data), visionModel, ocrModel, 1)
+		body = strings.Replace(body, "image/jpeg", "image/"+tc.media, 1)
+		body = strings.Replace(body, `"max_completion_tokens":2048`, `"max_completion_tokens":4096`, 1)
+		start = time.Now()
+		w := httptest.NewRecorder()
+		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(body)), m)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var reply chatResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+		require.Len(t, reply.Choices, 1)
+		require.Equal(t, "stop", reply.Choices[0].FinishReason)
+		t.Log(tc.file, time.Since(start), reply.Usage, reply.Choices[0].Message.Content)
+		for _, want := range tc.want {
+			require.Contains(t, reply.Choices[0].Message.Content, want)
+		}
+	}
 }

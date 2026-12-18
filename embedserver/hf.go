@@ -34,7 +34,7 @@ type hfShim struct {
 
 	resolve       func(repo string, offline int32, cancelFlag *int32, outPath **byte, outErr **byte) int32
 	vision        func(string, int32, *int32, **byte, **byte, **byte) int32
-	readerOpen    func(uintptr, string, uintptr, int32, int32) uintptr
+	readerOpen    func(uintptr, string, uintptr, int32, int32, int32) uintptr
 	readerPrepare func(uintptr, string, *byte, uintptr) int32
 	readerRun     func(uintptr, int32, *int32, **byte) int32
 	readerClose   func(uintptr)
@@ -208,11 +208,14 @@ type hfResolver func(ctx context.Context, ref string, offline bool) (string, err
 // bypass the Hugging Face shim completely.
 func ResolveModel(ctx context.Context, library, name string, offline bool) (string, error) {
 	if strings.TrimSpace(name) == visionModel {
-		model, projector, err := resolveVision(ctx, library, offline)
+		model, projector, err := resolveVision(ctx, library, "", readers[0], offline)
 		if err != nil {
 			return "", err
 		}
 		return model + "\n" + projector, nil
+	}
+	if strings.TrimSpace(name) == ocrModel {
+		return "", fmt.Errorf("use Options.ResolveModel for pinned reader %s", ocrModel)
 	}
 	return resolveTextModelPath(ctx, library, name, offline, nil)
 }

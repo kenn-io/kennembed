@@ -104,7 +104,8 @@
                   "model": {
                     "type": "string",
                     "enum": [
-                      "Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0"
+                      "Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0",
+                      "ggml-org/GLM-OCR-GGUF:Q8_0"
                     ]
                   },
                   "messages": {
