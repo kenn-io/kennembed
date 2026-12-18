@@ -174,6 +174,9 @@ func (h *handler) embeddings(ctx context.Context, req request, inputs []string) 
 	if err != nil {
 		return out, err
 	}
+	if work, ok := ctx.Value(reservationKey{}).(*reservation); ok {
+		work.output(model, vectors)
+	}
 	for i, vector := range vectors {
 		embedding := encodeEmbedding(vector, req.Encoding)
 		out.Data[i] = item{Object: "embedding", Index: i, Embedding: embedding}

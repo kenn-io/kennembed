@@ -16,3 +16,10 @@ openapi-breaking:
 	tmp=$$(mktemp -d); trap 'rm -f "$$tmp/base.json"; rmdir "$$tmp"' EXIT; \
 	git show "$$base:$$spec" > "$$tmp/base.json"; \
 	go run github.com/oasdiff/oasdiff@v1.31.0 breaking --fail-on ERR "$$tmp/base.json" "$$spec"
+
+.PHONY: web build
+web:
+	cd web && bun install --frozen-lockfile && bun test && bun run check && bun run build
+
+build: web
+	go build -o .local/bundle/kennembed ./cmd/kennembed

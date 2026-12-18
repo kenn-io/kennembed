@@ -1,0 +1,258 @@
+:root {
+  color-scheme: light;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+:root.dark {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+header {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-default);
+}
+main,
+header > div {
+  max-width: 1200px;
+  margin: auto;
+  padding: 0 24px;
+}
+main {
+  padding-bottom: 42px;
+}
+header > div,
+.live,
+.controls,
+.row,
+.consent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header > div {
+  height: 52px;
+}
+header strong {
+  font-size: 17px;
+}
+header span,
+small,
+p {
+  color: var(--text-muted);
+}
+.live {
+  margin-left: auto;
+  color: var(--accent-green);
+}
+h2 {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  margin: 24px 0 2px;
+}
+h3 {
+  font-size: 15px;
+  margin: 0 0 12px;
+}
+p {
+  max-width: 80ch;
+  margin: 6px 0 16px;
+  text-wrap: pretty;
+}
+fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.columns,
+.ranks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+section {
+  min-width: 0;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+section + section {
+  border-left: 1px solid var(--border-muted);
+}
+label {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.row {
+  border-top: 1px solid var(--border-muted);
+  padding: 9px 4px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--bg-surface-hover);
+}
+.cost {
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+}
+input,
+select {
+  font: inherit;
+  accent-color: var(--accent-blue);
+  color: var(--text-primary);
+}
+select,
+input:not([type="checkbox"]) {
+  display: block;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  width: 100%;
+  padding: 7px;
+  margin: 4px 0 12px;
+  max-width: 100%;
+}
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+summary,
+a {
+  color: var(--accent-blue);
+  cursor: pointer;
+}
+summary {
+  padding: 9px 0;
+}
+blockquote {
+  margin: 20px 0;
+  padding: 16px;
+  background: var(--bg-primary);
+  font-size: 17px;
+  font-weight: 500;
+}
+.controls {
+  flex-wrap: wrap;
+  margin: 16px 0;
+  gap: 14px;
+}
+.controls label {
+  min-width: 145px;
+  max-width: 100%;
+}
+.controls select,
+.controls input:not([type="checkbox"]) {
+  margin-bottom: 0;
+}
+.consent {
+  margin-top: 16px;
+}
+th,
+td {
+  white-space: nowrap;
+  text-align: right !important;
+}
+td:first-child,
+th:first-child {
+  text-align: left !important;
+}
+td:first-child {
+  font-weight: 500;
+}
+.warn,
+[role="alert"] {
+  color: var(--accent-red);
+}
+.path,
+[role="alert"] {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.scroll {
+  max-height: 245px;
+  overflow: auto;
+}
+.hour {
+  display: grid;
+  grid-template-columns: 135px 1fr 100px;
+  gap: 12px;
+  align-items: center;
+}
+meter {
+  width: 100%;
+}
+.ranks {
+  display: flex;
+  overflow: auto;
+}
+.ranks section {
+  flex: 1 0 min(320px, 100%);
+}
+ol {
+  padding-left: 20px;
+}
+li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-muted);
+}
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (max-width: 740px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+  section + section {
+    border-left: 0;
+    border-top: 1px solid var(--border-muted);
+  }
+  main,
+  header > div {
+    padding-inline: 12px;
+  }
+  header strong + span {
+    display: none;
+  }
+  .controls label {
+    width: 100%;
+  }
+  section {
+    padding: 12px;
+  }
+  .hour {
+    grid-template-columns: 100px 1fr 90px;
+  }
+  .kit-tabs [role="tablist"] {
+    overflow: auto;
+  }
+}
+.cost-heading {
+  margin-top: 20px;
+}
+.kit-table td:first-child {
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.target {
+  display: block;
+  color: var(--accent-green);
+  font-size: 13px;
+}

@@ -1,0 +1,20 @@
+{
+  "name": "kennembed-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#7b6c8cb1547e8de18d236f34306d70d75c593403",
+    "@lucide/svelte": "1.26.0",
+    "svelte": "5.57.3"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.1.2",
+    "svelte-check": "4.6.0",
+    "typescript": "5.9.3",
+    "vite": "8.1.7"
+  }
+}

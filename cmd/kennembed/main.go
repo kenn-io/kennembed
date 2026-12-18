@@ -104,7 +104,7 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 	var probeGPU, offline, versionJSON bool
 	var resolveModel string
 	cmd := &cobra.Command{
-		Use:   "kennembed",
+		Use:   "kennembed [serve|web|tui|models|status|benchmark]",
 		Short: "Serve local text, image and face embeddings on loopback",
 		Long: "kennembed serves text embeddings with llama.cpp and image and face embeddings with ONNX Runtime on a loopback HTTP port.\n\n" +
 			"Settings come from flags, then KENNEMBED_<KEY> environment variables, then the config file (default ~/.kenn/kennembed.toml) " +
@@ -112,6 +112,12 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request. " +
 			"A server with an API key requires its own --data-dir: local apps find a server in the default directory and send no key.",
 		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				switch args[0] {
+				case "serve", "web", "tui", "models", "status", "benchmark":
+					return nil
+				}
+			}
 			if len(args) != 0 {
 				return usageError{errors.New("unexpected positional arguments")}
 			}
@@ -119,7 +125,7 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if versionJSON {
 				build, err := buildInfo()
@@ -160,12 +166,21 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			if opts.Build, err = buildInfo(); err != nil {
 				return usageError{err}
 			}
+			if len(args) == 1 && args[0] != "serve" {
+				if err := clientCommand(cmd, opts, args[0], serve); err != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "kennembed:", err)
+					return err
+				}
+				return nil
+			}
 			// Serve prints its own errors.
 			return serve(ctx, opts)
 		},
 	}
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	flags := cmd.Flags()
+	flags.Bool("download", false, "allow benchmark to download missing weights")
+	flags.String("corpus", "", "benchmark JSON file with Documents, Query and optional zero-based Relevant indices")
 	flags.String("config", "", "config file (default ~/.kenn/kennembed.toml)")
 	flags.String("listen", "", "loopback listen address (default 127.0.0.1:0)")
 	flags.StringSlice("allowed-hosts", nil, "additional request host names behind a loopback proxy (comma-separated, requires an API key)")
