@@ -214,9 +214,6 @@ func ResolveModel(ctx context.Context, library, name string, offline bool) (stri
 		}
 		return model + "\n" + projector, nil
 	}
-	if strings.TrimSpace(name) == ocrModel {
-		return "", fmt.Errorf("use Options.ResolveModel for pinned reader %s", ocrModel)
-	}
 	return resolveTextModelPath(ctx, library, name, offline, nil)
 }
 

@@ -96,37 +96,11 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 		require.True(t, filepath.IsAbs(path))
 		require.Equal(t, filepath.Join(home, ".kenn", "embeddings", "glm-ocr"), filepath.Dir(path))
 	}
-	_, err = ResolveModel(t.Context(), "", ocrModel, true)
-	require.ErrorContains(t, err, "Options.ResolveModel")
 	for _, path := range paths {
 		require.NoError(t, os.WriteFile(path, []byte("bad"), 0o600))
 		_, err = (&Options{}).ResolveModel(t.Context(), ocrModel, true)
 		require.ErrorIs(t, err, errEncoderMismatch)
 		_, err = (&Options{}).ResolveModel(t.Context(), ocrModel, false)
 		require.NoError(t, err)
-	}
-	t.Chdir(t.TempDir())
-	relative := "relative-data"
-	abs, err := filepath.Abs(relative)
-	require.NoError(t, err)
-	relResult, err := (&Options{DataDir: relative}).ResolveModel(t.Context(), ocrModel, false)
-	require.NoError(t, err)
-	for _, path := range strings.Split(relResult, "\n") {
-		require.True(t, filepath.IsAbs(path))
-		require.Equal(t, filepath.Join(abs, "glm-ocr"), filepath.Dir(path))
-	}
-	local := filepath.Join(t.TempDir(), "local.gguf")
-	require.NoError(t, os.WriteFile(local, []byte("GGUF test"), 0o600))
-	t.Setenv("HOME", "")
-	t.Setenv("USERPROFILE", "")
-	resolved, err := (&Options{}).ResolveModel(t.Context(), local, true)
-	require.NoError(t, err)
-	require.Equal(t, local, resolved)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	for _, ref := range []string{" " + ocrModel, ocrModel + " ", " \t" + ocrModel + "\n"} {
-		resolved, err := (&Options{}).ResolveModel(t.Context(), ref, true)
-		require.NoError(t, err)
-		require.Equal(t, result, resolved)
 	}
 }

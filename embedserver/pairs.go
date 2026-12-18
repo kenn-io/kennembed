@@ -151,11 +151,6 @@ func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool)
 		}
 		o.DataDir = dir
 	}
-	var err error
-	o.DataDir, err = filepath.Abs(o.DataDir)
-	if err != nil {
-		return "", err
-	}
 	if reader {
 		model, projector, err := resolveVision(ctx, o.Library, o.DataDir, spec, offline)
 		if err != nil {
