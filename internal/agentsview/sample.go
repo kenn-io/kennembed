@@ -18,7 +18,7 @@ import (
 	"go.kenn.io/kit/daemon"
 )
 
-var unavailable = errors.New("no local AgentsView daemon found, start agentsview serve or choose an export")
+var errUnavailable = errors.New("no local AgentsView daemon found, start agentsview serve or choose an export")
 
 // Sample returns recent dialogue only. Never start a daemon, open the archive,
 // or accept an address from the browser.
@@ -27,7 +27,7 @@ func Sample(ctx context.Context) ([]string, error) {
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, unavailable
+			return nil, errUnavailable
 		}
 		dir = filepath.Join(home, ".agentsview")
 	}
@@ -35,7 +35,7 @@ func Sample(ctx context.Context) ([]string, error) {
 		dir = filepath.Join(dir, "run")
 	}
 	if _, err := os.Stat(dir); err != nil {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	records, err := (daemon.RuntimeStore{Dir: dir, ValidateFiles: true}).List()
 	if err != nil {
@@ -64,7 +64,7 @@ func Sample(ctx context.Context) ([]string, error) {
 			return sample(ctx, client, base+"/api/v1/sessions")
 		}
 	}
-	return nil, unavailable
+	return nil, errUnavailable
 }
 
 func sample(ctx context.Context, client *http.Client, endpoint string) ([]string, error) {
@@ -122,7 +122,7 @@ func sample(ctx context.Context, client *http.Client, endpoint string) ([]string
 func get(ctx context.Context, client *http.Client, endpoint string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return unavailable
+		return errUnavailable
 	}
 	res, err := client.Do(req)
 	if err != nil {
