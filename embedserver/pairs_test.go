@@ -105,10 +105,8 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 		_, err = (&Options{}).ResolveModel(t.Context(), ocrModel, false)
 		require.NoError(t, err)
 	}
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-	relative, err := filepath.Rel(cwd, t.TempDir())
-	require.NoError(t, err)
+	t.Chdir(t.TempDir())
+	relative := "relative-data"
 	abs, err := filepath.Abs(relative)
 	require.NoError(t, err)
 	relResult, err := (&Options{DataDir: relative}).ResolveModel(t.Context(), ocrModel, false)
