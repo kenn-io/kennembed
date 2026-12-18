@@ -83,6 +83,16 @@ jobs:
         env:
           KIT_EMBED_TEST_REQUIRE_HF_SHIM: "1"
         run: go test -race ./...
+      - name: Cache vision model
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ env.KIT_EMBED_TEST_DIR }}/llama-cache
+          key: kennembed-qwen3-vl-2b-q8-0-${{ runner.os }}-${{ runner.arch }}
+      - name: Exercise image chat
+        env:
+          KIT_EMBED_TEST_VISION: "1"
+          LLAMA_CACHE: ${{ env.KIT_EMBED_TEST_DIR }}/llama-cache
+        run: go test -v ./embedserver -run '^TestNativeVision$'
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: bundle-kennembed-${{ matrix.os }}

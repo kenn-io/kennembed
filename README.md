@@ -4,6 +4,8 @@ Run local text, image and face embeddings over a loopback HTTP API. Text runs
 on llama.cpp with Metal, Vulkan, CUDA or CPU. ONNX Runtime handles images and
 faces. Installed models work offline.
 
+Use `--resolve-model Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0` to download the image reader, then send images to `/v1/chat/completions` for descriptions and visible text.
+
 Kennembed was extracted from [Kit](https://github.com/kenn-io/kit/tree/500523f70281e9728953af921b9f71517464a689/kennembed).
 It shares the protocol 2 runtime directory, configuration and model caches.
 Kit still provides the Go client, installer and discovery packages. Direct

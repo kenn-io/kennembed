@@ -2,7 +2,10 @@
 
 package embedserver
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 var (
 	errLlamaUnavailable  = errors.New("llama.cpp unavailable")
@@ -18,5 +21,9 @@ func openLlamaCUDATextRuntime(_, _, _ string, _ int) (textRuntime, error) {
 }
 
 func openLlamaCPUTextRuntime(_, _ string, _ error) (textRuntime, error) {
+	return nil, errLlamaUnavailable
+}
+
+func openReader(context.Context, engineEnv) (*reader, error) {
 	return nil, errLlamaUnavailable
 }
