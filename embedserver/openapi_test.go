@@ -60,7 +60,10 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 		messages.Type, messages.Types = "array", nil
 		messages.MinItems, messages.MaxItems = new(1), new(1)
 		messages.Items.Properties["role"].Enum = []any{"user"}
-		messages.Items.Properties["content"] = &schema{Type: "array", Items: wireSchema(t, chatPart{}), MinItems: new(2), MaxItems: new(2)}
+		textPart, imagePart := wireSchema(t, chatPart{}), wireSchema(t, chatPart{})
+		textPart.Properties["type"].Enum = []any{"text"}
+		imagePart.Properties["type"].Enum = []any{"image_url"}
+		messages.Items.Properties["content"] = &schema{Type: "array", PrefixItems: []*schema{textPart, imagePart}, MinItems: new(2), MaxItems: new(2)}
 	case chatPart:
 		s.Properties["text"] = &schema{Type: "string"}
 		s.Properties["type"].Enum = []any{"text", "image_url"}
@@ -206,4 +209,17 @@ func validateWire(t *testing.T, s *jsonschema.Schema, body any) {
 	resolved, err := s.Resolve(nil)
 	require.NoError(t, err)
 	require.NoError(t, resolved.Validate(body))
+}
+
+func TestChatSchemaPartOrder(t *testing.T) {
+	var body map[string]any
+	require.NoError(t, json.Unmarshal([]byte(chatBody), &body))
+	resolved, err := wireSchema(t, chatRequest{}).Resolve(nil)
+	require.NoError(t, err)
+	require.NoError(t, resolved.Validate(body))
+
+	messages := body["messages"].([]any)
+	parts := messages[0].(map[string]any)["content"].([]any)
+	parts[0], parts[1] = parts[1], parts[0]
+	require.Error(t, resolved.Validate(body))
 }
