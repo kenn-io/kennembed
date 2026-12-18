@@ -14,7 +14,7 @@ import (
 )
 
 // Limits applies to one Serve instance across all local inference routes.
-// Zero selects two GPU batches, one load, one resident model and no admission caps.
+// Zero selects two GPU batches, one load, two resident models and no admission caps.
 // Pending work includes requests currently executing.
 type Limits struct {
 	MaxGPUBatches      int `mapstructure:"max_gpu_batches"`

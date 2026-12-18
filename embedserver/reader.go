@@ -12,8 +12,6 @@ import (
 	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
-// Keep in sync with embedassets.VisionModel until the standalone module
-// depends on a kit release containing it.
 const (
 	visionModel   = "Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0"
 	readerContext = 8192
