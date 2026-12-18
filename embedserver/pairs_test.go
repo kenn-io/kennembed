@@ -103,6 +103,15 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 	}
 }
 
+func TestResolveLocalModelWithoutHome(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model.gguf")
+	require.NoError(t, os.WriteFile(path, []byte("GGUF test"), 0o600))
+	t.Setenv("HOME", "")
+	resolved, err := (&Options{}).ResolveModel(t.Context(), path, true)
+	require.NoError(t, err)
+	require.Equal(t, path, resolved)
+}
+
 func TestResolveBuiltinVisionCancelDownload(t *testing.T) {
 	t.Setenv("LLAMA_ARG_OFFLINE", "")
 	started := make(chan struct{})

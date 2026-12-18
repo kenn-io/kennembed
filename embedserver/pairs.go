@@ -138,6 +138,12 @@ func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool)
 			return "", err
 		}
 	}
+	spec, reader := readerFor(ref)
+	reader = reader && spec.model != nil
+	p, pair := o.pairs[ref]
+	if !reader && !pair {
+		return ResolveModel(ctx, o.Library, ref, offline)
+	}
 	if o.DataDir == "" {
 		dir, err := DefaultDir()
 		if err != nil {
@@ -150,16 +156,12 @@ func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool)
 	if err != nil {
 		return "", err
 	}
-	if spec, ok := readerFor(ref); ok && spec.model != nil {
+	if reader {
 		model, projector, err := resolveVision(ctx, o.Library, o.DataDir, spec, offline)
 		if err != nil {
 			return "", err
 		}
 		return model + "\n" + projector, nil
-	}
-	p, ok := o.pairs[ref]
-	if !ok {
-		return ResolveModel(ctx, o.Library, ref, offline)
 	}
 	if _, _, err := p.resolve(ctx, o.DataDir, o.Library, offline); err != nil {
 		return "", err
