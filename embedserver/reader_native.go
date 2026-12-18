@@ -27,11 +27,8 @@ func readerDevice(api *llamaAPI, env engineEnv, name string, prior error) (llama
 }
 
 func openReader(ctx context.Context, env engineEnv) (*reader, error) {
-	readerSpec, ok := readerFor(env.modelName)
-	if !ok {
-		return nil, errors.New("unknown reader")
-	}
-	model, projector, err := resolveVision(ctx, env.library, env.dir, readerSpec, env.offline)
+	readerSpec, _ := readerFor(env.modelName)
+	model, projector, err := resolveVision(ctx, env.library, env.dir, readerSpec, false)
 	if err != nil {
 		return nil, err
 	}
