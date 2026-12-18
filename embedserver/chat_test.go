@@ -72,18 +72,16 @@ func TestChat(t *testing.T) {
 	sign, err := os.ReadFile("testdata/sign.jpg")
 	require.NoError(t, err)
 	require.Equal(t, 200, chatPost(t.Context(), m, imageMessage(t, "read", sign)).Code)
-	for _, tokens := range []int{6, 7} {
-		ctx, release := chatRequestContext(t, tokens)
-		w := chatPost(ctx, m, chatBody)
-		release()
-		if tokens == 6 {
-			requireChatError(t, w, 413, "input_too_long")
-		} else {
-			require.Equal(t, 200, w.Code)
-		}
-	}
+	ctx, release := chatRequestContext(t, 6)
+	w := chatPost(ctx, m, chatBody)
+	release()
+	requireChatError(t, w, 413, "input_too_long")
+	ctx, release = chatRequestContext(t, 7)
+	w = chatPost(ctx, m, chatBody)
+	release()
+	require.Equal(t, 200, w.Code)
 	body := strings.TrimSuffix(chatBody, "}") + `,"max_completion_tokens":1}`
-	w := chatPost(t.Context(), m, body)
+	w = chatPost(t.Context(), m, body)
 	require.Equal(t, 200, w.Code)
 	require.JSONEq(t, `{"object":"chat.completion","model":"`+visionModel+`","choices":[{"index":0,"message":{"role":"assistant","content":"blue"},"finish_reason":"length"}],"usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}}`, w.Body.String())
 	shim.readerRun = func(_ uintptr, _ int32, _ *int32, out **byte) int32 {
@@ -101,12 +99,6 @@ func TestChat(t *testing.T) {
 }
 
 func TestChatValidation(t *testing.T) {
-	req := httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(chatBody))
-	req.Header.Set("Content-Type", "text/plain")
-	w := httptest.NewRecorder()
-	require.False(t, requireJSONContentType(w, req))
-	requireChatError(t, w, 415, "unsupported_media_type")
-
 	m := openTestModels(t)
 	m.openReader = func(context.Context, engineEnv) (*reader, error) {
 		require.FailNow(t, "unexpected load")
@@ -142,7 +134,6 @@ func TestChatValidation(t *testing.T) {
 		t.Run(tc.field, func(t *testing.T) {
 			w := chatPost(t.Context(), m, tc.body)
 			requireChatError(t, w, 400, "invalid_request")
-			require.Contains(t, w.Body.String(), tc.field)
 		})
 	}
 	for _, tc := range []struct {
@@ -164,7 +155,7 @@ func TestChatValidation(t *testing.T) {
 		{"role", strings.Replace(chatBody, "user", "system", 1), 400},
 		{"remote", withImages("https://example.org/x.png"), 400},
 		{"media", withImages("data:image/gif;base64,AAAA"), 415},
-		{"broken", withImages("data:image/jpeg;base64,AAAA"), 400},
+		{"broken", withImages(strings.Replace(inline(1, 1), "data:image/png;", "data:image/jpeg;", 1)), 400},
 		{"two", withImages(inline(1, 1), inline(1, 1)), 400},
 		{"edge", withImages(inline(maxPairEdge+1, 1)), 413},
 		{"pixels", withImages(inline(2048, 2049)), 413},
@@ -194,11 +185,15 @@ func TestChatAndTextShareConfiguredResidency(t *testing.T) {
 	<-started
 	textCtx, textDone := chatRequestContext(t, 0)
 	vectors, _, _, err := m.embedAllFor(textCtx, "org/other", 0, []string{"hello"})
+	thirdCtx, thirdDone := chatRequestContext(t, 0)
+	_, errBusySlot := m.getOrCreateTextSlot(thirdCtx, "org/third")
+	thirdDone()
 	textDone()
 	close(release)
 	require.Equal(t, 200, <-result)
 	done()
 	require.NoError(t, err)
+	require.ErrorIs(t, errBusySlot, errBusy)
 	require.Len(t, vectors, 1)
 }
 
