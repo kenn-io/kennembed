@@ -18,7 +18,7 @@ func Handler() http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			http.Error(w, "Dashboard unavailable. Build Kennembed with make build.", 503)
+			http.Error(w, "Dashboard unavailable. Build Kennembed with make build.", http.StatusServiceUnavailable)
 		})
 	}
 	return http.FileServerFS(app)

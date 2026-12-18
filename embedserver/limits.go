@@ -8,7 +8,7 @@ import (
 	"os"
 	"sync/atomic"
 
-	"github.com/kenn-io/kennembed/internal/lab"
+	"go.kenn.io/kennembed/internal/lab"
 
 	"go.kenn.io/kit/admission"
 	"golang.org/x/sync/semaphore"
