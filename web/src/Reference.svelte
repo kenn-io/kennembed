@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { Table } from "@kenn-io/kit-ui";
+  import {
+    PageHeader,
+    SelectDropdown,
+    SegmentedControl,
+    Table,
+  } from "@kenn-io/kit-ui";
   import data from "./reference.json";
   let set = $state(5),
     mode = $state(1),
@@ -24,27 +29,46 @@
   );
 </script>
 
-<h2>Published benchmarks</h2>
-<p>
-  Kit lab · 16 December 2026 · Kennembed v0.2.1 · 470 queries across five
-  datasets
-</p>
+<PageHeader
+  title="Published benchmarks"
+  description="Kit lab · 16 December 2026 · Kennembed v0.2.1 · 470 queries across five datasets"
+>
+  {#snippet actions()}<a
+      href="https://github.com/kenn-io/kit/blob/500523f70281e9728953af921b9f71517464a689/docs/embedding-models.md"
+      target="_blank"
+      rel="noreferrer"
+    >
+      Method and limits ↗
+    </a>{/snippet}
+</PageHeader>
 <div class="controls">
-  <label>
-    Retrieval set<select bind:value={set}>
-      {#each sets as s, i}<option value={i}>{s}</option>{/each}
-    </select>
-  </label>
-  <label>
-    Search method<select bind:value={mode}>
-      <option value={1}>Hybrid</option><option value={0}>Vector only</option>
-    </select>
-  </label>
-  <label>
-    Indexing hardware<select bind:value={host}>
-      {#each hosts as h, i}<option value={i}>{h}</option>{/each}
-    </select>
-  </label>
+  <div class="field">
+    Retrieval set<SelectDropdown
+      title="Retrieval set"
+      value={String(set)}
+      options={sets.map((label, i) => ({ label, value: String(i) }))}
+      onchange={(v) => (set = Number(v))}
+    />
+  </div>
+  <div class="field">
+    Search method<SegmentedControl
+      ariaLabel="Search method"
+      value={String(mode)}
+      options={[
+        { label: "Hybrid", value: "1" },
+        { label: "Vector only", value: "0" },
+      ]}
+      onchange={(v) => (mode = Number(v))}
+    />
+  </div>
+  <div class="field">
+    Indexing hardware<SelectDropdown
+      title="Indexing hardware"
+      value={String(host)}
+      options={hosts.map((label, i) => ({ label, value: String(i) }))}
+      onchange={(v) => (host = Number(v))}
+    />
+  </div>
 </div>
 <Table unsorted scroll="page" aria-label="Published model measurements">
   {#snippet header()}<th>Model</th><th>nDCG@10</th><th>50k chunks</th><th>
@@ -53,7 +77,16 @@
   {#each rows as m}
     {@const score = m.scores[set][mode]}
     <tr>
-      <td title={m.name}>{m.title}</td><td>
+      <td>
+        <a
+          href={`https://huggingface.co/${m.name.split(":")[0]}`}
+          title={`View ${m.name} on Hugging Face`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {m.title} ↗
+        </a>
+      </td><td>
         <div class="score">
           <div class="track">
             <div style:width={score * 100 + "%"}></div>
@@ -80,19 +113,13 @@
     "VRAM increase is relative to a desktop using 2,651 MiB.",
     "Unified memory includes CPU and GPU use.",
   ][host]} Changing hardware only affects the cost columns.
-  <a
-    href="https://github.com/kenn-io/kit/blob/500523f70281e9728953af921b9f71517464a689/docs/embedding-models.md"
-    target="_blank"
-    rel="noreferrer"
-  >
-    Method and limits
-  </a>
 </p>
 
 <style>
   .score {
+    justify-content: flex-end;
     display: flex;
-    gap: 10px;
+    gap: var(--space-4);
     align-items: center;
   }
   .track {
