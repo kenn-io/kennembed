@@ -101,6 +101,11 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 		require.True(t, filepath.IsAbs(path))
 		require.Equal(t, filepath.Join(home, ".kenn", "embeddings", "glm-ocr"), filepath.Dir(path))
 	}
+	for _, ref := range []string{" " + ocrModel, ocrModel + " ", " \t" + ocrModel + "\n"} {
+		resolved, err := (&Options{}).ResolveModel(t.Context(), ref, true)
+		require.NoError(t, err)
+		require.Equal(t, result, resolved)
+	}
 }
 
 func TestResolveLocalModelWithoutHome(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"unsafe"
 
@@ -34,6 +35,7 @@ var ocrProjector = embedassets.Asset{Name: "mmproj-GLM-OCR-Q8_0.gguf", Size: 484
 var readers = []readerSpec{{name: visionModel}, {name: ocrModel, imageFirst: true, model: &ocrWeights, projector: &ocrProjector}}
 
 func readerFor(name string) (readerSpec, bool) {
+	name = strings.TrimSpace(name)
 	for _, spec := range readers {
 		if spec.name == name {
 			return spec, true
