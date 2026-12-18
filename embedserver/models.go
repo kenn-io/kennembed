@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/kennembed/internal/lab"
+
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/embedlocal/embedgpu"
@@ -42,6 +44,7 @@ type faceSlot struct {
 // canonical reference and share the server’s residency budget;
 // face models are keyed by pinned catalog name.
 type models struct {
+	history      *lab.History
 	dir, library string
 	// defaultModel is the canonical model a request with no model name gets.
 	defaultModel string
@@ -295,6 +298,9 @@ func (m *models) installText(slot *textSlot, name string, loaded *model) {
 	_, _ = fmt.Fprintln(m.log, name+" runs on "+loaded.runtime.placement())
 	if loaded.batches != nil {
 		loaded.batches.gpu = m.gpu
+		if m.history != nil {
+			loaded.gpuTime = m.history.GPUTime
+		}
 	}
 	if loaded.isCPU() {
 		loaded.serial = m.cpuSlot

@@ -650,6 +650,9 @@ func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient
 		writeError(w, 500, "internal_error", "invalid backend response")
 		return
 	}
+	if work, ok := r.Context().Value(reservationKey{}).(*reservation); ok {
+		work.output(req.Model, vectors)
+	}
 	if store != nil {
 		store(req.Inputs, vectors)
 	}

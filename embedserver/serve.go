@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kennembed/internal/lab"
+	"go.kenn.io/kennembed/web"
+
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
@@ -31,6 +34,8 @@ type pingResponse struct {
 // nomic-embed-text names mean. Kenn apps pass embedlocal.Granite30MModel explicitly.
 // Runtime records use the kit-embed prefix in DataDir.
 type Options struct {
+	// ShowDashboardURL prints an additional URL for interactive starts.
+	ShowDashboardURL                       bool
 	Limits                                 Limits
 	pairs                                  map[string]modelPair
 	DataDir, Listen, Library, DefaultModel string
@@ -145,6 +150,16 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	embeddings.pairs = opts.pairs
 	kitHandler := localModelHandler(local)
+	history, err := lab.Open(ctx, opts.DataDir)
+	if err != nil {
+		return fmt.Errorf("open embedding activity: %w", err)
+	}
+	defer func() { err = errors.Join(err, history.Close()) }()
+	if m, ok := engine.(*models); ok {
+		m.history = history
+	}
+	dash := dashboard{history: history, handler: embeddings, admission: admission, library: opts.Library}
+	ui := web.Handler()
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +177,10 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					return
 				}
 				defer work.release()
+				traced, span := traceRequest(r)
+				defer span.End()
+				r = traced
+				defer dash.record(r.Context(), r.Header.Get("X-Kenn-App"), work, time.Now())
 				r = r.WithContext(context.WithValue(r.Context(), reservationKey{}, work))
 			}
 			if strings.HasPrefix(r.URL.Path, "/v1/models/") {
@@ -169,6 +188,32 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				return
 			}
 			switch r.URL.Path {
+			case "/api/activity", "/api/models", "/api/benchmark":
+				w.Header().Set("Cache-Control", "no-store")
+				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+					http.Error(w, "same origin required", http.StatusForbidden)
+					return
+				}
+				if r.URL.Path == "/api/benchmark" {
+					if r.Method != http.MethodPost {
+						http.Error(w, "POST required", http.StatusMethodNotAllowed)
+						return
+					}
+					traced, span := traceRequest(r)
+					defer span.End()
+					dash.compare(w, traced)
+					return
+				}
+				if r.Method != http.MethodGet {
+					http.Error(w, "GET required", http.StatusMethodNotAllowed)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/models" {
+					_ = json.MarshalWrite(w, dash.models(r.Context()))
+					return
+				}
+				_ = json.MarshalWrite(w, dash.activity())
 			case "/api/ping":
 				if r.Method != http.MethodGet {
 					w.Header().Set("Allow", http.MethodGet)
@@ -201,7 +246,13 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				}
 				embeddings.ServeHTTP(w, r)
 			default:
-				http.NotFound(w, r)
+				if r.Method != http.MethodGet || (r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/assets/")) {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				ui.ServeHTTP(w, r)
 			}
 		}),
 	}
@@ -211,6 +262,9 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	if _, err := fmt.Fprintln(os.Stderr, ep.BaseURL()+"/v1"); err != nil {
 		return err
+	}
+	if opts.ShowDashboardURL {
+		fmt.Fprintln(os.Stderr, "Dashboard", ep.BaseURL()+"/")
 	}
 	shutdown := make(chan error, 1)
 	go func() { <-ctx.Done(); shutdown <- server.Close() }()
