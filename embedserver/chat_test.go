@@ -71,7 +71,7 @@ func TestChat(t *testing.T) {
 	shim := fakeReader(m)
 	sign, err := os.ReadFile("testdata/sign.jpg")
 	require.NoError(t, err)
-	require.Equal(t, 200, chatPost(t.Context(), m, imageMessage(t, "read", sign)).Code)
+	require.Equal(t, 200, chatPost(t.Context(), m, imageMessage(t, visionModel, "read", "jpeg", 2048, sign)).Code)
 	ctx, release := chatRequestContext(t, 6)
 	w := chatPost(ctx, m, chatBody)
 	release()
@@ -220,6 +220,27 @@ func TestChatReaderEviction(t *testing.T) {
 	chat()
 	require.NoError(t, m.Close())
 	require.Equal(t, []string{"close reader", "open text", "close text", "close reader"}, events)
+	m = openTestModels(t)
+	m.setLimits(Limits{MaxResidentModels: 1})
+	defer func() { require.NoError(t, m.Close()) }()
+	fakeReader(m)
+	original := m.openReader
+	var loaded []string
+	m.openReader = func(ctx context.Context, env engineEnv) (*reader, error) {
+		loaded = append(loaded, env.modelName)
+		return original(ctx, env)
+	}
+	for _, name := range []string{visionModel, ocrModel, visionModel} {
+		ctx, release := chatRequestContext(t, 0)
+		w := chatPost(ctx, m, strings.Replace(chatBody, visionModel, name, 1))
+		release()
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"model":"`+name+`"`)
+		require.Len(t, m.textSlots, 1)
+		require.Contains(t, m.textSlots, name)
+		require.NotNil(t, m.textSlots[name].reader)
+	}
+	require.Equal(t, []string{visionModel, ocrModel, visionModel}, loaded)
 }
 
 func TestChatCancellationHoldsReader(t *testing.T) {
@@ -256,25 +277,4 @@ func TestChatCancellationHoldsReader(t *testing.T) {
 		close(release)
 		require.NoError(t, <-done)
 	})
-}
-
-func TestChatReaderModelsEvict(t *testing.T) {
-	m := openTestModels(t)
-	m.setLimits(Limits{})
-	defer func() { require.NoError(t, m.Close()) }()
-	fakeReader(m)
-	original := m.openReader
-	var loaded []string
-	m.openReader = func(ctx context.Context, env engineEnv) (*reader, error) {
-		loaded = append(loaded, env.modelName)
-		return original(ctx, env)
-	}
-	for _, name := range []string{visionModel, ocrModel, visionModel} {
-		ctx, release := chatRequestContext(t, 0)
-		w := chatPost(ctx, m, strings.Replace(chatBody, visionModel, name, 1))
-		release()
-		require.Equal(t, 200, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), `"model":"`+name+`"`)
-	}
-	require.Equal(t, []string{visionModel, ocrModel, visionModel}, loaded)
 }

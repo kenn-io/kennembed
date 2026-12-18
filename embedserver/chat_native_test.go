@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -18,34 +19,47 @@ import (
 	"go.kenn.io/kit/embedlocal/embedgpu"
 )
 
-func imageMessage(t *testing.T, prompt string, data []byte) string {
+func imageMessage(t *testing.T, model, prompt, media string, tokens int, data []byte) string {
 	t.Helper()
 	text, err := json.Marshal(prompt)
 	require.NoError(t, err)
-	return `{"model":"` + visionModel + `","messages":[{"role":"user","content":[{"type":"text","text":` + string(text) + `},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,` + base64.StdEncoding.EncodeToString(data) + `"}}]}],"max_completion_tokens":2048}`
+	return `{"model":"` + model + `","messages":[{"role":"user","content":[{"type":"text","text":` + string(text) + `},{"type":"image_url","image_url":{"url":"data:image/` + media + `;base64,` + base64.StdEncoding.EncodeToString(data) + `"}}]}],"max_completion_tokens":` + fmt.Sprint(tokens) + `}`
 }
 
-func TestNativeVision(t *testing.T) {
+func nativeReader(t *testing.T, kind, name string) (*models, *reader) {
+	t.Helper()
 	library := os.Getenv("KIT_EMBED_TEST_LIBRARY")
-	if library == "" || os.Getenv("KIT_EMBED_TEST_VISION") != "1" {
-		t.Skip("set KIT_EMBED_TEST_LIBRARY and KIT_EMBED_TEST_VISION=1")
+	if library == "" || os.Getenv("KIT_EMBED_TEST_"+kind) != "1" {
+		t.Skip("set KIT_EMBED_TEST_LIBRARY and the requested native test flag")
 	}
-	m, err := openModelsContext(t.Context(), t.TempDir(), library, "", os.Stderr)
+	dir := os.Getenv("KIT_EMBED_TEST_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	m, err := openModelsContext(t.Context(), dir, library, "", os.Stderr)
 	require.NoError(t, err)
+	if kind == "OCR" && os.Getenv("KIT_EMBED_TEST_OCR_CPU") == "1" {
+		m.env.probe = embedgpu.Report{}
+	}
 	m.setLimits(Limits{})
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	start := time.Now()
 	env := m.env
-	env.modelName = visionModel
+	env.modelName = name
 	r, err := m.openReader(t.Context(), env)
 	require.NoError(t, err)
 	t.Log("cold load", time.Since(start), r.device.placement())
 	m.openReader = func(context.Context, engineEnv) (*reader, error) { return r, nil }
+	return m, r
+}
+
+func TestNativeVision(t *testing.T) {
+	m, r := nativeReader(t, "VISION", visionModel)
 	ask := func(prompt string, data []byte) string {
 		t.Helper()
 		start := time.Now()
 		w := httptest.NewRecorder()
-		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(imageMessage(t, prompt, data))), m)
+		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(imageMessage(t, visionModel, prompt, "jpeg", 2048, data))), m)
 		require.Equal(t, 200, w.Code, w.Body.String())
 		var reply chatResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
@@ -94,28 +108,7 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 }
 
 func TestNativeOCR(t *testing.T) {
-	library := os.Getenv("KIT_EMBED_TEST_LIBRARY")
-	if library == "" || os.Getenv("KIT_EMBED_TEST_OCR") != "1" {
-		t.Skip("set KIT_EMBED_TEST_LIBRARY and KIT_EMBED_TEST_OCR=1")
-	}
-	dir := os.Getenv("KIT_EMBED_TEST_DIR")
-	if dir == "" {
-		dir = t.TempDir()
-	}
-	m, err := openModelsContext(t.Context(), dir, library, "", os.Stderr)
-	require.NoError(t, err)
-	if os.Getenv("KIT_EMBED_TEST_OCR_CPU") == "1" {
-		m.env.probe = embedgpu.Report{}
-	}
-	m.setLimits(Limits{})
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	env := m.env
-	env.modelName = ocrModel
-	start := time.Now()
-	r, err := m.openReader(t.Context(), env)
-	require.NoError(t, err)
-	t.Log("cold load", time.Since(start), r.device.placement())
-	m.openReader = func(context.Context, engineEnv) (*reader, error) { return r, nil }
+	m, r := nativeReader(t, "OCR", ocrModel)
 	for _, tc := range []struct {
 		file, media string
 		want        []string
@@ -129,10 +122,8 @@ func TestNativeOCR(t *testing.T) {
 		t.Log(tc.file, "input tokens", n)
 		require.Positive(t, n)
 		require.LessOrEqual(t, n+4096, int32(readerContext))
-		body := strings.Replace(imageMessage(t, "Text Recognition:", data), visionModel, ocrModel, 1)
-		body = strings.Replace(body, "image/jpeg", "image/"+tc.media, 1)
-		body = strings.Replace(body, `"max_completion_tokens":2048`, `"max_completion_tokens":4096`, 1)
-		start = time.Now()
+		body := imageMessage(t, ocrModel, "Text Recognition:", tc.media, 4096, data)
+		start := time.Now()
 		w := httptest.NewRecorder()
 		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(body)), m)
 		require.Equal(t, 200, w.Code, w.Body.String())
