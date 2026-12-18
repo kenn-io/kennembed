@@ -122,17 +122,12 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 	if !ok {
 		return
 	}
-	text := *parts[0].Text
-	if strings.ContainsRune(text, 0) {
-		writeError(w, 400, "invalid_request", "prompt contains a NUL character")
-		return
-	}
 	reader, ok := e.(chatEngine)
 	if !ok {
 		writeError(w, 424, "model_unavailable", "reader unavailable")
 		return
 	}
-	result, err := reader.chat(r.Context(), text, raw, limit)
+	result, err := reader.chat(r.Context(), *parts[0].Text, raw, limit)
 	if err != nil {
 		if r.Context().Err() != nil || writeLimitError(w, r, err) {
 			return
