@@ -241,7 +241,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				return
 			}
 			switch r.URL.Path {
-			case "/api/activity", "/api/models", "/api/benchmark":
+			case "/api/activity", "/api/models", "/api/benchmark", "/api/samples/agentsview":
 				// A shared inference key does not grant access to local data or model files.
 				if opts.APIKey != "" {
 					http.NotFound(w, r)
@@ -252,9 +252,13 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					http.Error(w, "same origin required", http.StatusForbidden)
 					return
 				}
-				if r.URL.Path == "/api/benchmark" {
+				if r.URL.Path == "/api/benchmark" || r.URL.Path == "/api/samples/agentsview" {
 					if r.Method != http.MethodPost {
 						http.Error(w, "POST required", http.StatusMethodNotAllowed)
+						return
+					}
+					if r.URL.Path == "/api/samples/agentsview" {
+						agentsViewSample(w, r)
 						return
 					}
 					traced, span := traceRequest(r)

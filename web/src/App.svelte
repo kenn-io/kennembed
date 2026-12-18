@@ -218,6 +218,29 @@
       controller?.abort();
     };
   });
+  function clearSample() {
+    docs = [];
+    relevant = [];
+    results = [];
+    error = "";
+    query = "";
+    question = 0;
+  }
+  async function loadAgentsView() {
+    clearSample();
+    loading = true;
+    try {
+      docs = await read("/api/samples/agentsview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+    } catch (e) {
+      error = String(e);
+    } finally {
+      loading = false;
+    }
+  }
   async function load(files: FileList | null) {
     docs = [];
     relevant = [];
@@ -256,7 +279,7 @@
           Download: allow && missing.some((m) => m.Name === name),
           QueryPrefix: qPrefix,
           DocumentPrefix: dPrefix,
-          ...(source === "own"
+          ...(source !== "kit"
             ? { Query: query, Documents: docs, Relevant: relevant }
             : {}),
         };
@@ -516,11 +539,15 @@
                   block
                   ariaLabel="Source"
                   value={source}
-                  onchange={(v) => (source = v)}
-                  disabled={!!controller}
+                  onchange={(v) => {
+                    clearSample();
+                    source = v;
+                  }}
+                  disabled={!!controller || loading}
                   options={[
-                    { value: "kit", label: "Kit guide trial" },
-                    { value: "own", label: "Application sample" },
+                    { value: "kit", label: "Kit trial" },
+                    { value: "agentsview", label: "AgentsView" },
+                    { value: "own", label: "Files" },
                   ]}
                 />
                 {#if source === "kit"}
@@ -539,29 +566,51 @@
                     individual answers to see where the rankings differ.
                   </p>
                 {:else}
-                  <input
-                    hidden
-                    type="file"
-                    multiple
-                    bind:this={fileInput}
-                    accept=".jsonl,.ndjson,.md,.txt"
-                    onchange={(e) => load(e.currentTarget.files)}
-                  />
-                  <div>
-                    <Button
-                      label="Choose export files"
-                      onclick={() => fileInput?.click()}
-                    >
-                      <Upload size={14} />
-                    </Button>
-                  </div>
-                  <p>
-                    Use AgentsView conversations or Kata issues in JSONL, or
-                    Markdown and text from DocBank. Up to 4 MiB and the first
-                    256 documents.
-                  </p>
+                  {#if source === "agentsview"}
+                    <p>
+                      Load up to 32 messages from each of eight recent sessions
+                      in your local AgentsView daemon. Messages may contain
+                      sensitive text. Review them before running a comparison.
+                    </p>
+                    <div class="controls">
+                      <Button
+                        label={docs.length ? "Refresh sample" : "Load sample"}
+                        busy={loading}
+                        busyLabel="Loading from AgentsView"
+                        onclick={loadAgentsView}
+                      >
+                        <RefreshCw size={14} />
+                      </Button>
+                      {#if docs.length}
+                        <Button label="Clear sample" onclick={clearSample} />
+                      {/if}
+                    </div>
+                  {:else}
+                    <input
+                      hidden
+                      type="file"
+                      multiple
+                      bind:this={fileInput}
+                      accept=".jsonl,.ndjson,.md,.txt"
+                      onchange={(e) => load(e.currentTarget.files)}
+                    />
+                    <div>
+                      <Button
+                        label="Choose export files"
+                        onclick={() => fileInput?.click()}
+                      >
+                        <Upload size={14} />
+                      </Button>
+                    </div>
+                    <p>
+                      Use AgentsView conversations or Kata issues in JSONL, or
+                      Markdown and text from DocBank. Up to 4 MiB and the first
+                      256 documents.
+                    </p>
+                  {/if}
                   <label>
                     Search query<TextInput
+                      disabled={loading}
                       block
                       bind:value={query}
                       placeholder="What do you want to find?"
@@ -574,6 +623,7 @@
                         relevant.length +
                         " marked relevant"}
                       variant="plain"
+                      open={source === "agentsview"}
                     >
                       <p>Mark the expected results to score this query.</p>
                       <div class="choices scroll">
@@ -583,7 +633,9 @@
                             checked={relevant.includes(i)}
                             onchange={(checked) =>
                               (relevant = toggle(relevant, i, checked))}
-                            label={text.slice(0, 150)}
+                            label={source === "agentsview"
+                              ? text
+                              : text.slice(0, 150)}
                           />
                         {/each}
                       </div>
@@ -621,7 +673,7 @@
               disabled={loading ||
                 !choices.length ||
                 (!!download && !allow) ||
-                (source === "own" && (!docs.length || !query.trim()))}
+                (source !== "kit" && (!docs.length || !query.trim()))}
               label="Run comparison"
             >
               <Play size={14} />
