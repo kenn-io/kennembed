@@ -94,6 +94,8 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 	client, err := embedclient.New(embedclient.Options{
 		Model:      embedconfig.Model{Name: textModel, Dimensions: 768, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
 		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+		// The first request includes cold model loading on the CI runner.
+		Transport: embedconfig.Transport{Timeout: 2 * time.Minute},
 	})
 	require.NoError(t, err)
 
