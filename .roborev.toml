@@ -1,0 +1,13 @@
+review_guidelines = """
+Focus on observable failures in supported runtimes. Leave speculation about
+imports and build errors to CI. Verify native ABI claims against pinned headers.
+
+Check model identity, prefix handling, ranking correctness and cancellation.
+Look for cross-request mix-ups, eviction during inference and double-counted
+GPU batches. Distinguish device-wide measurements from process costs.
+
+Check loopback and origin restrictions, accidental downloads, and disclosure
+of corpus text, custom labels, paths or secrets in storage or exported telemetry.
+Local model discovery trusts the configured local user environment. Isolation
+between accounts on the same host is a deployment concern.
+"""
