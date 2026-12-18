@@ -60,3 +60,24 @@ func TestTelemetryGroupsUnknownClientsAndPaths(t *testing.T) {
 	}
 	assert.Subset(t, seen, []string{"kennembed.requests", "kennembed.tokens", "kennembed.request.duration"})
 }
+
+func TestTelemetrySkipsUnrepresentableMemory(t *testing.T) {
+	reader := metric.NewManualReader()
+	meters := metric.NewMeterProvider(metric.WithReader(reader))
+	defer func() { require.NoError(t, meters.Shutdown(t.Context())) }()
+	m := newInstruments(meters.Meter(Scope))
+	m.sample(t.Context(), Resources{RSS: 123, VRAM: new(uint64(456))}, 0)
+	overflow := uint64(1) << 63
+	m.sample(t.Context(), Resources{RSS: overflow, VRAM: &overflow}, 0)
+
+	var data metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &data))
+	require.Len(t, data.ScopeMetrics, 1)
+	values := map[string]int64{}
+	for _, measurement := range data.ScopeMetrics[0].Metrics {
+		points := measurement.Data.(metricdata.Gauge[int64]).DataPoints
+		require.Len(t, points, 1)
+		values[measurement.Name] = points[0].Value
+	}
+	assert.Equal(t, map[string]int64{"kennembed.process.memory": 123, "kennembed.device.memory": 456}, values)
+}
