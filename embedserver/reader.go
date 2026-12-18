@@ -54,9 +54,6 @@ func resolveVision(ctx context.Context, library, dir string, spec readerSpec, of
 			if err != nil {
 				return "", "", err
 			}
-			if err := embedassets.ValidateGGUFFile(path); err != nil {
-				return "", "", err
-			}
 			paths = append(paths, path)
 		}
 		return paths[0], paths[1], nil

@@ -61,7 +61,7 @@ func TestResolveBuiltinVision(t *testing.T) {
 func TestResolvePinnedReader(t *testing.T) {
 	t.Setenv("LLAMA_ARG_OFFLINE", "")
 	dir := t.TempDir()
-	data := []byte("GGUF test")
+	data := []byte("pinned test data")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
 	defer server.Close()
 	asset := func(name string) *embedassets.Asset {
