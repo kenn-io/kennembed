@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kennembed/internal/agentsview"
 	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/embedlocal"
 	"go.opentelemetry.io/otel"
@@ -54,6 +55,26 @@ func traceRequest(r *http.Request) (*http.Request, trace.Span) {
 	ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 	ctx, span := otel.Tracer(lab.Scope).Start(ctx, "POST "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
 	return r.WithContext(ctx), span
+}
+
+type sampleRequest struct{}
+
+func agentsViewSample(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
+	var req *sampleRequest
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1024), &req, json.RejectUnknownMembers(true)); err != nil || req == nil {
+		http.Error(w, "expected an empty JSON object", http.StatusBadRequest)
+		return
+	}
+	docs, err := agentsview.Sample(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusFailedDependency)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.MarshalWrite(w, docs)
 }
 
 func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
