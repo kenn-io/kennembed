@@ -65,6 +65,18 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 	for _, name := range embedassets.NativeFiles() {
 		require.FileExists(t, filepath.Join(bundle, name))
 	}
+	var mtmd string
+	switch runtime.GOOS {
+	case "darwin":
+		mtmd = "libmtmd.1.dylib"
+	case "windows":
+		mtmd = "mtmd.dll"
+	case "linux":
+		mtmd = "libmtmd.so.1"
+	default:
+		t.Fatalf("unsupported platform %s", runtime.GOOS)
+	}
+	require.FileExists(t, filepath.Join(bundle, mtmd))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	args := []string{"--data-dir", dir}

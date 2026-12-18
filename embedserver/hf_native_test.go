@@ -389,11 +389,17 @@ func TestNativeHFShimSubprocess(t *testing.T) {
 		gotBytes, err := os.ReadFile(resolved)
 		require.NoError(t, err)
 		assert.Equal(t, want, gotBytes)
+		var projector string
+		_, err = shim.resolvePaths(t.Context(), "demo/embed-gguf:Q8_0", true, &projector)
+		require.ErrorContains(t, err, "model has no image projector")
 
 	case "offline-miss":
 		_, err := ResolveModel(t.Context(), library, "demo/embed-gguf:Q8_0", true)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "offline")
+		var projector string
+		_, err = shim.resolvePaths(t.Context(), "demo/embed-gguf:Q8_0", true, &projector)
+		require.ErrorContains(t, err, "offline")
 
 	case "split-complete":
 		want1 := makeFakeHFGGUF(0x31, 4096)

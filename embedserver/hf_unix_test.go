@@ -69,6 +69,16 @@ int kenn_hf_resolve(const char *hf_repo, int offline, const int32_t *cancel_flag
     return 0;
 }
 
+int kenn_hf_resolve_vision(const char *ref, int offline, const int32_t *flag, char **model, char **projector, char **err) {
+    *projector = dupstr("/cached/mmproj.gguf");
+    return kenn_hf_resolve(ref, offline, flag, model, err);
+}
+
+void kenn_reader_open(void) {}
+void kenn_reader_prepare(void) {}
+void kenn_reader_run(void) {}
+void kenn_reader_close(void) {}
+
 int kenn_hf_cache_dir(char **out_path, char **out_err) {
     if (out_err) *out_err = NULL;
     if (out_path) *out_path = dupstr("/tmp/fake-hf-cache");
@@ -86,7 +96,13 @@ void kenn_hf_free(char *p) {
 	shim, err := openHFShim(dir)
 	require.NoError(t, err)
 
-	p, err := shim.resolveRef(t.Context(), "org/model:Q8_0", true)
+	var projector string
+	p, err := shim.resolvePaths(t.Context(), "org/model:Q8_0", true, &projector)
+	require.NoError(t, err)
+	assert.Equal(t, "/cached/mmproj.gguf", projector)
+	assert.Equal(t, "/cached/offline.gguf", p)
+
+	p, err = shim.resolveRef(t.Context(), "org/model:Q8_0", true)
 	require.NoError(t, err)
 	assert.Equal(t, "/cached/offline.gguf", p)
 

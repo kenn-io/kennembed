@@ -2,6 +2,7 @@
 #define KENNEMBED_HFSHIM_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef _WIN32
 #  ifdef KENN_HF_BUILD
@@ -14,6 +15,9 @@
 #endif
 
 #ifdef __cplusplus
+#include <string>
+bool is_cancel_flag_set(const int32_t * flag);
+char * dup_cstr(const std::string & s);
 extern "C" {
 #endif
 
@@ -37,6 +41,16 @@ KENN_HF_API int kenn_hf_resolve(
     const int32_t * cancel_flag,
     char ** out_path,
     char ** out_err);
+
+KENN_HF_API int kenn_hf_resolve_vision(const char * ref, int offline, const int32_t * cancel, char ** model, char ** projector, char ** err);
+
+struct kenn_reader;
+struct llama_model;
+struct ggml_backend_device;
+KENN_HF_API struct kenn_reader * kenn_reader_open(struct llama_model * model, const char * projector, struct ggml_backend_device * gpu, int threads, int context);
+KENN_HF_API int kenn_reader_prepare(struct kenn_reader * reader, const char * text, const unsigned char * image, size_t size);
+KENN_HF_API int kenn_reader_run(struct kenn_reader * reader, int limit, const int32_t * cancel, char ** output);
+KENN_HF_API void kenn_reader_close(struct kenn_reader * reader);
 
 // Return llama.cpp's active Hugging Face cache directory (hf_cache::get_cache_path()).
 // Returns 0 on success and sets *out_path; returns non-zero on failure and sets *out_err.

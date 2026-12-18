@@ -129,7 +129,7 @@ func pairPath(dir, name string) (string, error) {
 	return filepath.Abs(path)
 }
 
-// ResolveModel returns a verified pair's immutable ID or a text model's GGUF path.
+// ResolveModel returns a pair ID, a text model path, or the reader and projector paths on separate lines.
 // Only explicit online resolution can download missing pair assets.
 func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool) (string, error) {
 	o := *opts
