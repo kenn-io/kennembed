@@ -61,7 +61,12 @@ system messages, tool use, thinking and messages over 2 KiB. Text can
 still be sensitive. The CLI prints the sample and unjudged rankings.
 For a daemon that requires authentication, use a conversation export.
 
-In the web UI select **Sample from an application** to try an AgentsView
+In **Compare**, choose **AgentsView** and click **Load sample**. Review the
+messages, enter a query and mark any expected answers to score the rankings.
+**Run comparison** uses the same sample for every selected model. **Clear
+sample** removes it and the results from the page.
+
+Choose **Files** to try an AgentsView
 conversation export (JSONL), a Kata issue export (JSONL), or individual
 Markdown and text files such as DocBank documents. Select a small export
 and review the sample before running. The first 256 nonempty documents are
