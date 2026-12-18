@@ -24,7 +24,7 @@ func TestLocalBackpressure(t *testing.T) {
 		limits Limits
 	}{
 		{"requests", Limits{MaxPendingRequests: 16}},
-		{"residency", Limits{MaxResidentModels: 1}},
+		{"residency", Limits{}},
 		{"inputs", Limits{MaxPendingInputs: 64}},
 		{"tokens", Limits{MaxPendingTokens: 65536, MaxPendingInputs: 256, MaxGPUBatches: 1}},
 	} {
@@ -290,7 +290,7 @@ func TestSnapshotCountsReaderOnlySlot(t *testing.T) {
 func TestCanceledLoadReleasesCapacity(t *testing.T) {
 	m := openTestModels(t)
 	defer func() { require.NoError(t, m.Close()) }()
-	m.setLimits(Limits{MaxResidentModels: 1})
+	m.setLimits(Limits{})
 	a, err := newAdmission(Limits{})
 	require.NoError(t, err)
 	started := make(chan struct{})

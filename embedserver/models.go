@@ -290,10 +290,7 @@ func (m *models) setLimits(l Limits) {
 	if n == 0 {
 		n = batchWorkers
 	}
-	m.maxResident = l.MaxResidentModels
-	if m.maxResident == 0 {
-		m.maxResident = 2
-	}
+	m.maxResident = max(1, l.MaxResidentModels)
 	m.gpu = make(slots, n)
 	m.loads = make(slots, max(1, l.MaxConcurrentLoads))
 }

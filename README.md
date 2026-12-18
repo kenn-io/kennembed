@@ -6,6 +6,8 @@ faces. Installed models work offline.
 
 Use `--resolve-model Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0` to download the image reader, then send images to `/v1/chat/completions` for descriptions and visible text.
 
+By default, one text model, image reader, or text/image pair stays loaded at a time. Use `--max-resident-models 2` to keep an embedding model and the image reader loaded together; this uses more memory.
+
 Kennembed was extracted from [Kit](https://github.com/kenn-io/kit/tree/500523f70281e9728953af921b9f71517464a689/kennembed).
 It shares the protocol 2 runtime directory, configuration and model caches.
 Kit still provides the Go client, installer and discovery packages. Direct

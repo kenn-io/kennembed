@@ -173,9 +173,9 @@ func TestChatValidation(t *testing.T) {
 	}
 }
 
-func TestChatAndTextShareDefaultResidency(t *testing.T) {
+func TestChatAndTextShareConfiguredResidency(t *testing.T) {
 	m := openTestModels(t)
-	m.setLimits(Limits{})
+	m.setLimits(Limits{MaxResidentModels: 2})
 	defer func() { require.NoError(t, m.Close()) }()
 	shim := fakeReader(m)
 	started, release := make(chan struct{}), make(chan struct{})
@@ -204,7 +204,7 @@ func TestChatAndTextShareDefaultResidency(t *testing.T) {
 
 func TestChatReaderEviction(t *testing.T) {
 	m := openTestModels(t)
-	m.setLimits(Limits{MaxResidentModels: 1})
+	m.setLimits(Limits{})
 	shim := fakeReader(m)
 	var events []string
 	shim.readerClose = func(uintptr) { events = append(events, "close reader") }
