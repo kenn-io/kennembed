@@ -16,3 +16,14 @@ openapi-breaking:
 	tmp=$$(mktemp -d); trap 'rm -f "$$tmp/base.json"; rmdir "$$tmp"' EXIT; \
 	git show "$$base:$$spec" > "$$tmp/base.json"; \
 	go run github.com/oasdiff/oasdiff@v1.31.0 breaking --fail-on ERR "$$tmp/base.json" "$$spec"
+
+.PHONY: check-frontmatter
+check-frontmatter:
+	@set -eu; \
+	base=$$(git rev-parse --verify --end-of-options "$(BASE_REF)^{commit}"); \
+	paths=$$(mktemp); trap 'rm -f "$$paths"' EXIT; \
+	git diff --no-renames --diff-filter=AMT --name-only -z "$$base" -- '*.md' > "$$paths"; \
+	if test -s "$$paths"; then \
+		xargs -0 go run go.kenn.io/kit/cmd/kennlint@v0.71.0 frontmatter \
+			-changed "$$base" -exclude 'release-notes/**' -- < "$$paths"; \
+	fi
