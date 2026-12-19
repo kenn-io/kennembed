@@ -140,6 +140,11 @@ func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool)
 	}
 	spec, reader := readerFor(ref)
 	reader = reader && spec.model != nil
+	if !reader && ref != strings.TrimSpace(ref) {
+		if trimmed, ok := readerFor(strings.TrimSpace(ref)); ok && trimmed.model != nil {
+			return "", fmt.Errorf("invalid model reference %q", ref)
+		}
+	}
 	p, pair := o.pairs[ref]
 	if !reader && !pair {
 		return ResolveModel(ctx, o.Library, ref, offline)

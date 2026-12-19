@@ -90,6 +90,10 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 	}
 	result, err := (&Options{}).ResolveModel(t.Context(), ocrModel, false)
 	require.NoError(t, err)
+	for _, ref := range []string{" " + ocrModel, ocrModel + " ", "\t" + ocrModel + "\n"} {
+		_, err := (&Options{}).ResolveModel(t.Context(), ref, true)
+		require.ErrorContains(t, err, "invalid model reference")
+	}
 	paths := strings.Split(result, "\n")
 	require.Len(t, paths, 2)
 	for _, path := range paths {
