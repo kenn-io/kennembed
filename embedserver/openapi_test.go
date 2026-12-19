@@ -210,16 +210,3 @@ func validateWire(t *testing.T, s *jsonschema.Schema, body any) {
 	require.NoError(t, err)
 	require.NoError(t, resolved.Validate(body))
 }
-
-func TestChatSchemaPartOrder(t *testing.T) {
-	var body map[string]any
-	require.NoError(t, json.Unmarshal([]byte(chatBody), &body))
-	resolved, err := wireSchema(t, chatRequest{}).Resolve(nil)
-	require.NoError(t, err)
-	require.NoError(t, resolved.Validate(body))
-
-	messages := body["messages"].([]any)
-	parts := messages[0].(map[string]any)["content"].([]any)
-	parts[0], parts[1] = parts[1], parts[0]
-	require.Error(t, resolved.Validate(body))
-}

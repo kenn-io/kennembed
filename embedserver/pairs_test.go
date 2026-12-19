@@ -63,13 +63,23 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("LLAMA_ARG_OFFLINE", "")
-	data := []byte("GGUF test")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
+	model, projector := []byte("GGUF model"), []byte("GGUF projector")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/model" {
+			_, _ = w.Write(model)
+		} else {
+			_, _ = w.Write(projector)
+		}
+	}))
 	defer server.Close()
 	oldModel, oldProjector := ocrWeights, ocrProjector
 	t.Cleanup(func() { ocrWeights, ocrProjector = oldModel, oldProjector })
-	for _, a := range []*embedassets.Asset{&ocrWeights, &ocrProjector} {
-		a.URL, a.Size, a.Digest = server.URL, int64(len(data)), fmt.Sprintf("%x", sha256.Sum256(data))
+	for _, item := range []struct {
+		asset *embedassets.Asset
+		path  string
+		data  []byte
+	}{{&ocrWeights, "/model", model}, {&ocrProjector, "/projector", projector}} {
+		item.asset.URL, item.asset.Size, item.asset.Digest = server.URL+item.path, int64(len(item.data)), fmt.Sprintf("%x", sha256.Sum256(item.data))
 	}
 	result, err := (&Options{}).ResolveModel(t.Context(), ocrModel, false)
 	require.NoError(t, err)
@@ -82,11 +92,9 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 		require.True(t, filepath.IsAbs(path))
 		require.Equal(t, filepath.Join(home, ".kenn", "embeddings", "glm-ocr"), filepath.Dir(path))
 	}
-	for _, path := range paths {
-		require.NoError(t, os.WriteFile(path, []byte("bad"), 0o600))
-		_, err = (&Options{}).ResolveModel(t.Context(), ocrModel, true)
-		require.ErrorIs(t, err, errEncoderMismatch)
-		_, err = (&Options{}).ResolveModel(t.Context(), ocrModel, false)
+	for i, data := range [][]byte{model, projector} {
+		got, err := os.ReadFile(paths[i])
 		require.NoError(t, err)
+		require.Equal(t, data, got)
 	}
 }

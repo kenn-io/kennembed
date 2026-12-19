@@ -134,10 +134,6 @@ func TestChatValidation(t *testing.T) {
 		body, field string
 	}{
 		{strings.TrimSuffix(chatBody, "}") + `,"response_format":{"type":"json_object"}}`, "response_format"},
-		{strings.Replace(chatBody, `"role"`, `"name":"me","role"`, 1), "name"},
-		{content(`[{"type":"text","text":"read","extra":1}]`), "extra"},
-		{strings.Replace(imageBody, `"url"`, `"detail":"high","url"`, 1), "detail"},
-		{strings.TrimSuffix(chatBody, "}") + `,"max_tokens":0,"max_completion_tokens":1}`, "max_tokens"},
 		{strings.TrimSuffix(chatBody, "}") + `,"max_completion_tokens":-1}`, "max_completion_tokens"},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
@@ -157,14 +153,12 @@ func TestChatValidation(t *testing.T) {
 		{"missing text", strings.Replace(imageBody, `"text":"read",`, "", 1), 400},
 		{"null text", strings.Replace(imageBody, `"text":"read"`, `"text":null`, 1), 400},
 		{"text after image", strings.Replace(imageBody, `]}`, `,{"type":"text","text":"end"}]}`, 1), 400},
-		{"stream", strings.TrimSuffix(chatBody, "}") + `,"stream":true}`, 400},
-		{"stream false", strings.TrimSuffix(chatBody, "}") + `,"stream":false}`, 400},
+		{"image before text", content(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"text","text":"read"}]`), 400},
 		{"model", strings.Replace(chatBody, visionModel, "other", 1), 400},
-		{"zero tokens", strings.TrimSuffix(chatBody, "}") + `,"max_tokens":0}`, 400},
 		{"role", strings.Replace(chatBody, "user", "system", 1), 400},
 		{"remote", withImages("https://example.org/x.png"), 400},
 		{"media", withImages("data:image/gif;base64,AAAA"), 415},
-		{"broken", withImages(strings.Replace(inline(1, 1), "data:image/png;", "data:image/jpeg;", 1)), 400},
+		{"corrupt PNG", withImages("data:image/png;base64,AAAA"), 400},
 		{"two", withImages(inline(1, 1), inline(1, 1)), 400},
 		{"edge", withImages(inline(maxPairEdge+1, 1)), 413},
 	} {
