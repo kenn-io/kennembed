@@ -13,10 +13,7 @@ import (
 	"strings"
 )
 
-const (
-	chatPath      = "/v1/chat/completions"
-	maxChatPixels = 4 << 20
-)
+const chatPath = "/v1/chat/completions"
 
 type chatPart struct {
 	Type     string  `json:"type"`
@@ -72,7 +69,7 @@ func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
 		writeError(w, 400, "invalid_request", "invalid image")
 		return nil, false
 	}
-	if len(raw) > maxPairBytes || cfg.Width > maxPairEdge || cfg.Height > maxPairEdge || cfg.Width > maxChatPixels/cfg.Height {
+	if len(raw) > maxPairBytes || cfg.Width > maxPairEdge || cfg.Height > maxPairEdge {
 		writeError(w, 413, "input_too_long", "image exceeds size limit")
 		return nil, false
 	}

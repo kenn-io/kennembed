@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -100,7 +102,7 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 	data.Reset()
 	require.NoError(t, jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 2048, 2048)), nil))
 	n := r.shim.readerPrepare(r.handle, prompt, &data.Bytes()[0], uintptr(data.Len()))
-	t.Log("input tokens at pixel cap", n)
+	t.Log("input tokens at 2048x2048", n)
 	require.Positive(t, n)
 	require.LessOrEqual(t, n+2048, int32(readerContext))
 	_, err = m.chat(t.Context(), readers[0], strings.Repeat(" word", readerContext), sign, 1)
@@ -109,15 +111,30 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 
 func TestNativeOCR(t *testing.T) {
 	m, r := nativeReader(t, "OCR", ocrModel)
+	screenshot, err := os.Open("testdata/screenshot.png")
+	require.NoError(t, err)
+	img, err := png.Decode(screenshot)
+	require.NoError(t, err)
+	require.NoError(t, screenshot.Close())
+	large := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	draw.Draw(large, large.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(large, img.Bounds(), img, img.Bounds().Min, draw.Src)
+	var largePNG bytes.Buffer
+	require.NoError(t, png.Encode(&largePNG, large))
 	for _, tc := range []struct {
 		file, media string
 		want        []string
+		data        []byte
 	}{
-		{"testdata/sign.jpg", "jpeg", []string{"MARKET"}},
-		{"testdata/screenshot.png", "png", []string{"Quarterly invoice 48213", "Settings > Notifications"}},
+		{"testdata/sign.jpg", "jpeg", []string{"MARKET"}, nil},
+		{"testdata/screenshot.png", "png", []string{"Quarterly invoice 48213", "Settings > Notifications"}, nil},
+		{"3840x2160 screenshot", "png", []string{"Quarterly invoice 48213", "Settings > Notifications"}, largePNG.Bytes()},
 	} {
-		data, err := os.ReadFile(tc.file)
-		require.NoError(t, err)
+		data := tc.data
+		if data == nil {
+			data, err = os.ReadFile(tc.file)
+			require.NoError(t, err)
+		}
 		n := r.shim.readerPrepare(r.handle, "Text Recognition:", &data[0], uintptr(len(data)))
 		t.Log(tc.file, "input tokens", n)
 		require.Positive(t, n)

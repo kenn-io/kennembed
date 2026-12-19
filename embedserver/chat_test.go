@@ -158,7 +158,6 @@ func TestChatValidation(t *testing.T) {
 		{"broken", withImages(strings.Replace(inline(1, 1), "data:image/png;", "data:image/jpeg;", 1)), 400},
 		{"two", withImages(inline(1, 1), inline(1, 1)), 400},
 		{"edge", withImages(inline(maxPairEdge+1, 1)), 413},
-		{"pixels", withImages(inline(2048, 2049)), 413},
 	} {
 		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.status, chatPost(t.Context(), m, tc.body).Code) })
 	}
