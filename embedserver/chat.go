@@ -49,7 +49,7 @@ type chatResponse struct {
 	} `json:"usage"`
 }
 
-func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
+func chatImage(w http.ResponseWriter, url string, spec readerSpec) ([]byte, bool) {
 	header, data, ok := strings.Cut(url, ",")
 	if !ok || !strings.HasPrefix(header, "data:") {
 		writeError(w, 400, "invalid_request", "expected an inline image")
@@ -69,7 +69,7 @@ func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
 		writeError(w, 400, "invalid_request", "invalid image")
 		return nil, false
 	}
-	if len(raw) > maxPairBytes || cfg.Width > maxPairEdge || cfg.Height > maxPairEdge {
+	if len(raw) > maxPairBytes || cfg.Width > maxPairEdge || cfg.Height > maxPairEdge || (spec.name == visionModel && cfg.Width > (4<<20)/cfg.Height) {
 		writeError(w, 413, "input_too_long", "image exceeds size limit")
 		return nil, false
 	}
@@ -97,7 +97,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 	}
 	spec, known := readerFor(req.Model)
 	if !known || len(req.Messages) != 1 || req.Messages[0].Role != "user" {
-		writeError(w, 400, "invalid_request", "expected the vision model and one user message")
+		writeError(w, 400, "invalid_request", "expected a supported reader model and one user message")
 		return
 	}
 	parts := req.Messages[0].Content
@@ -116,7 +116,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 	if writeLimitError(w, r, reserve(r.Context(), 1, 0)) {
 		return
 	}
-	raw, ok := chatImage(w, parts[1].ImageURL.URL)
+	raw, ok := chatImage(w, parts[1].ImageURL.URL, spec)
 	if !ok {
 		return
 	}

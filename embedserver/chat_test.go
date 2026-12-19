@@ -120,6 +120,15 @@ func TestChatValidation(t *testing.T) {
 	}
 	content := func(value string) string { return strings.Replace(chatBody, chatContentJSON, value, 1) }
 	imageBody := withImages(inline(1, 1))
+	large := inline(2049, 2048)
+	for _, tc := range []struct {
+		model string
+		ok    bool
+	}{{visionModel, false}, {ocrModel, true}} {
+		spec, _ := readerFor(tc.model)
+		_, ok := chatImage(httptest.NewRecorder(), large, spec)
+		require.Equal(t, tc.ok, ok, tc.model)
+	}
 	requireChatError(t, chatPost(t.Context(), m, strings.Replace(chatBody, `"hello"`, `"first\u0000second"`, 1)), 400, "invalid_request")
 	for _, tc := range []struct {
 		body, field string
