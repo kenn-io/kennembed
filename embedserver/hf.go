@@ -201,22 +201,14 @@ func (s *hfShim) cachePath() (string, error) {
 // alias mapping, error propagation, and local-path bypass without native code.
 type hfResolver func(ctx context.Context, ref string, offline bool) (string, error)
 
-// ResolveModel returns the reader and projector paths on separate lines for reader models.
+// ResolveModel returns the reader and projector paths on separate lines for the vision model.
 // It resolves a text model name (built-in alias, ollama:<name>[:tag],
 // local GGUF file path with any extension, or Hugging Face "<user>/<repo>[:quant]")
 // to a local GGUF file path. Local file paths and Ollama store references
 // bypass the Hugging Face shim completely.
 func ResolveModel(ctx context.Context, library, name string, offline bool) (string, error) {
-	if spec, ok := readerFor(strings.TrimSpace(name)); ok {
-		dir := ""
-		if spec.model != nil {
-			var err error
-			dir, err = DefaultDir()
-			if err != nil {
-				return "", err
-			}
-		}
-		model, projector, err := resolveVision(ctx, library, dir, spec, offline)
+	if strings.TrimSpace(name) == visionModel {
+		model, projector, err := resolveVision(ctx, library, "", readers[0], offline)
 		if err != nil {
 			return "", err
 		}

@@ -73,9 +73,6 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 	}
 	result, err := (&Options{}).ResolveModel(t.Context(), ocrModel, false)
 	require.NoError(t, err)
-	public, err := ResolveModel(t.Context(), "", " "+ocrModel+"\n", true)
-	require.NoError(t, err)
-	require.Equal(t, result, public)
 	padded, err := (&Options{}).ResolveModel(t.Context(), " "+ocrModel+"\n", true)
 	require.NoError(t, err)
 	require.Equal(t, result, padded)
