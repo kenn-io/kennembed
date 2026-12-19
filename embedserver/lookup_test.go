@@ -51,7 +51,10 @@ func (c *testCache) Store(_ context.Context, keys []VectorKey, values [][]float3
 	}
 }
 
-type fillStore struct{ pending []vector.Pending[int] }
+type fillStore struct {
+	pending []vector.Pending[int]
+	saved   map[int][]vector.ChunkVector
+}
 
 func (s *fillStore) PendingForGeneration(_ context.Context, _ int, after *int, _ int) ([]vector.Pending[int], error) {
 	if after != nil {
@@ -60,7 +63,8 @@ func (s *fillStore) PendingForGeneration(_ context.Context, _ int, after *int, _
 	return s.pending, nil
 }
 
-func (s *fillStore) SaveVectors(_ context.Context, _ int, doc int, _ any, _ []vector.ChunkVector) error {
+func (s *fillStore) SaveVectors(_ context.Context, _ int, doc int, _ any, chunks []vector.ChunkVector) error {
+	s.saved[doc] = chunks
 	// Fill revisits pending documents until SaveVectors removes them.
 	for i, p := range s.pending {
 		if p.Doc == doc {
@@ -85,6 +89,19 @@ func backendTexts(b *recordingBackend) []string {
 	return texts
 }
 
+func fillLookup(t *testing.T, c *embedclient.Client, space string, texts ...string) map[int][]vector.ChunkVector {
+	t.Helper()
+	s := &fillStore{saved: make(map[int][]vector.ChunkVector)}
+	for i, text := range texts {
+		s.pending = append(s.pending, vector.Pending[int]{Doc: i, Content: text})
+	}
+	enc, err := c.LookupEncodeFunc(embedconfig.RoleDocument, space)
+	require.NoError(t, err)
+	_, err = vector.Fill(t.Context(), s, 1, enc)
+	require.NoError(t, err)
+	return s.saved
+}
+
 func TestProxyLookupFill(t *testing.T) {
 	cache := &testCache{data: map[VectorKey][]float32{}}
 	backend := &recordingBackend{}
@@ -99,21 +116,11 @@ func TestProxyLookupFill(t *testing.T) {
 		require.NoError(t, e)
 		return c
 	}
-	fill := func(c *embedclient.Client, texts ...string) {
-		s := &fillStore{}
-		for i, text := range texts {
-			s.pending = append(s.pending, vector.Pending[int]{Doc: i, Content: text})
-		}
-		enc, e := c.LookupEncodeFunc(embedconfig.RoleDocument, "")
-		require.NoError(t, e)
-		_, e = vector.Fill(t.Context(), s, 1, enc)
-		require.NoError(t, e)
-	}
 	a := client("a")
-	fill(a, "alpha", "beta")
-	fill(a, "alpha", "beta", "gamma")
+	fillLookup(t, a, "", "alpha", "beta")
+	fillLookup(t, a, "", "alpha", "beta", "gamma")
 	assert.Equal(t, []string{"alpha", "beta", "gamma"}, backendTexts(backend))
-	fill(client("b"), "alpha")
+	fillLookup(t, client("b"), "", "alpha")
 	assert.Equal(t, []string{"alpha", "beta", "gamma", "alpha"}, backendTexts(backend))
 	space, err := proxyDescriptor().VectorIdentity()
 	require.NoError(t, err)
