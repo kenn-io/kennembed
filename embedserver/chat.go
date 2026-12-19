@@ -14,6 +14,7 @@ import (
 )
 
 const chatPath = "/v1/chat/completions"
+const maxChatEdge = 8192
 
 type chatPart struct {
 	Type     string  `json:"type"`
@@ -69,7 +70,7 @@ func chatImage(w http.ResponseWriter, url string, spec readerSpec) ([]byte, bool
 		writeError(w, 400, "invalid_request", "invalid image")
 		return nil, false
 	}
-	if len(raw) > maxPairBytes || cfg.Width > maxPairEdge || cfg.Height > maxPairEdge || (spec.name == visionModel && cfg.Width > (4<<20)/cfg.Height) {
+	if len(raw) > maxPairBytes || cfg.Width > maxChatEdge || cfg.Height > maxChatEdge || (spec.name == visionModel && cfg.Width > (4<<20)/cfg.Height) {
 		writeError(w, 413, "input_too_long", "image exceeds size limit")
 		return nil, false
 	}

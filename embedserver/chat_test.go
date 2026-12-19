@@ -129,6 +129,9 @@ func TestChatValidation(t *testing.T) {
 		_, ok := chatImage(httptest.NewRecorder(), large, spec)
 		require.Equal(t, tc.ok, ok, tc.model)
 	}
+	spec, _ := readerFor(ocrModel)
+	_, ok := chatImage(httptest.NewRecorder(), inline(5120, 2880), spec)
+	require.True(t, ok, "5K screenshot should be accepted")
 	requireChatError(t, chatPost(t.Context(), m, strings.Replace(chatBody, `"hello"`, `"first\u0000second"`, 1)), 400, "invalid_request")
 	for _, tc := range []struct {
 		body, field string
@@ -160,7 +163,7 @@ func TestChatValidation(t *testing.T) {
 		{"media", withImages("data:image/gif;base64,AAAA"), 415},
 		{"corrupt PNG", withImages("data:image/png;base64,AAAA"), 400},
 		{"two", withImages(inline(1, 1), inline(1, 1)), 400},
-		{"edge", withImages(inline(maxPairEdge+1, 1)), 413},
+		{"edge", withImages(inline(8193, 1)), 413},
 	} {
 		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.status, chatPost(t.Context(), m, tc.body).Code) })
 	}
