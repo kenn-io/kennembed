@@ -280,6 +280,13 @@ func TestResidentModelEviction(t *testing.T) {
 	}
 }
 
+func TestSnapshotCountsReaderOnlySlot(t *testing.T) {
+	a, err := newAdmission(Limits{})
+	require.NoError(t, err)
+	m := &models{textSlots: map[string]*textSlot{"reader": {reader: &reader{}}}}
+	assert.Equal(t, pressure{LoadedModels: 1}, a.snapshot(m))
+}
+
 func TestCanceledLoadReleasesCapacity(t *testing.T) {
 	m := openTestModels(t)
 	defer func() { require.NoError(t, m.Close()) }()

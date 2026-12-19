@@ -133,7 +133,7 @@ func writeLimitError(w http.ResponseWriter, r *http.Request, err error) bool {
 	if work, ok := r.Context().Value(reservationKey{}).(*reservation); ok {
 		work.server.reject(err)
 	}
-	if r.URL.Path == "/v1/embed" {
+	if r.URL.Path == "/v1/embed" || r.URL.Path == chatPath {
 		writeError(w, status, code, err.Error())
 	} else {
 		http.Error(w, err.Error(), status)
@@ -200,10 +200,13 @@ func (a *requestAdmission) snapshot(engine engine) pressure {
 		return p
 	}
 	for _, slot := range m.textSlots {
-		if slot.model == nil {
+		if slot.model == nil && slot.reader == nil {
 			continue
 		}
 		p.LoadedModels++
+		if slot.model == nil {
+			continue
+		}
 		if b := slot.model.batches; b != nil {
 			b.mu.Lock()
 			for _, job := range b.pending {

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -54,4 +56,45 @@ func TestResolveBuiltinVision(t *testing.T) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, data, got)
+}
+
+func TestResolvePinnedReaderDefaultDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LLAMA_ARG_OFFLINE", "")
+	model, projector := []byte("GGUF model"), []byte("GGUF projector")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/model" {
+			_, _ = w.Write(model)
+		} else {
+			_, _ = w.Write(projector)
+		}
+	}))
+	defer server.Close()
+	oldModel, oldProjector := ocrWeights, ocrProjector
+	t.Cleanup(func() { ocrWeights, ocrProjector = oldModel, oldProjector })
+	for _, item := range []struct {
+		asset *embedassets.Asset
+		path  string
+		data  []byte
+	}{{&ocrWeights, "/model", model}, {&ocrProjector, "/projector", projector}} {
+		item.asset.URL, item.asset.Size, item.asset.Digest = server.URL+item.path, int64(len(item.data)), fmt.Sprintf("%x", sha256.Sum256(item.data))
+	}
+	result, err := (&Options{}).ResolveModel(t.Context(), ocrModel, false)
+	require.NoError(t, err)
+	padded, err := (&Options{}).ResolveModel(t.Context(), " "+ocrModel+"\n", true)
+	require.NoError(t, err)
+	require.Equal(t, result, padded)
+	paths := strings.Split(result, "\n")
+	require.Len(t, paths, 2)
+	for _, path := range paths {
+		require.True(t, filepath.IsAbs(path))
+		require.Equal(t, filepath.Join(home, ".kenn", "embeddings", "glm-ocr"), filepath.Dir(path))
+	}
+	for i, data := range [][]byte{model, projector} {
+		got, err := os.ReadFile(paths[i])
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+	}
 }

@@ -97,16 +97,6 @@ type llamaTensorOverride struct {
 	buffer  uintptr // ggml_backend_buffer_type_t buft
 }
 
-// llamaDevice identifies one ggml device (GPU or CPU) and its backend name.
-type llamaDevice struct {
-	handle  uintptr
-	name    string
-	backend string
-	buffer  uintptr
-	isCPU   bool
-	reason  error
-}
-
 func (p *llamaModelParams) setInt32(offset uintptr, v int32) {
 	*(*int32)(unsafe.Add(unsafe.Pointer(&p.raw), offset)) = v
 }
@@ -925,15 +915,7 @@ func (t *llamaText) dimensions() int {
 func (t *llamaText) shorteningRecipe() shorteningRecipe { return t.shortening }
 
 func (t *llamaText) placement() string {
-	if t.device.isCPU {
-		if t.device.reason == nil {
-			return "CPU (llama.cpp)"
-		}
-		// Joined errors and native logs can span lines; keep the notice to one.
-		reason := strings.Join(strings.Fields(t.device.reason.Error()), " ")
-		return "CPU (llama.cpp) because no GPU could run it: " + reason
-	}
-	return "GPU " + t.device.name + " (llama.cpp " + t.device.backend + ")"
+	return t.device.placement()
 }
 
 func (t *llamaText) batchTokens() int {

@@ -29,6 +29,7 @@ type textSlot struct {
 	// It is a one-slot channel so tests can observe cancellation while waiting.
 	lock   chan struct{}
 	model  *model
+	reader *reader
 	vision *ort // non-nil only for a bound model pair
 }
 
@@ -52,8 +53,9 @@ type models struct {
 	closed    bool
 	textSlots map[string]*textSlot
 	faceSlots map[string]*faceSlot
-	// openText loads a named text model; tests replace it.
-	openText func(ctx context.Context, dir, library, name string) (*model, error)
+	// Tests replace the native loaders.
+	openReader func(context.Context, engineEnv) (*reader, error)
+	openText   func(ctx context.Context, dir, library, name string) (*model, error)
 	// onCPUText runs once when a text model loads on the CPU rather than a GPU.
 	onCPUText     func()
 	onCPUTextOnce sync.Once
@@ -129,6 +131,7 @@ func openModelsWithProbe(ctx context.Context, dir, library, defaultModel string,
 			m.faceSlots[spec.Name] = &faceSlot{spec: spec, lock: make(chan struct{}, 1)}
 		}
 	}
+	m.openReader = openReader
 	m.openText = func(loadCtx context.Context, d, lib, name string) (*model, error) {
 		e := m.env
 		e.dir, e.library, e.modelName = d, lib, name
@@ -185,7 +188,7 @@ func (m *models) getOrCreateTextSlot(ctx context.Context, key string) (*textSlot
 			slot.users--
 			m.clock++
 			slot.lastUse = m.clock
-			if !m.closed && slot.users == 0 && slot.model == nil {
+			if !m.closed && slot.users == 0 && slot.model == nil && slot.reader == nil {
 				delete(m.textSlots, key)
 			}
 		}
@@ -206,6 +209,7 @@ func (s *textSlot) close() error {
 	s.lock <- struct{}{}
 	defer func() { <-s.lock }()
 	var err error
+	s.closeReader()
 	if s.vision != nil {
 		err = s.vision.Close()
 		s.vision = nil
@@ -505,6 +509,7 @@ func (m *models) Close() error {
 	var loadedText []*model
 	var err error
 	for _, slot := range textSlots {
+		slot.closeReader()
 		if slot.model != nil {
 			loadedText = append(loadedText, slot.model)
 			if slot.vision != nil {

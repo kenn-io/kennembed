@@ -21,7 +21,7 @@ jobs:
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET_OS: ${{ matrix.os }}
     steps:
@@ -75,7 +75,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.KIT_EMBED_TEST_DIR }}
-          key: kennembed-models-${{ runner.os }}-${{ runner.arch }}-nomic-cf5b5a86-d241a60d-gguf-f7af6f66-vision-53b4287e-faces-af6d057c-f12e1279-${{ hashFiles('embedserver/testdata/faces/*') }}
+          key: kennembed-models-${{ runner.os }}-${{ runner.arch }}-nomic-cf5b5a86-d241a60d-gguf-f7af6f66-vision-53b4287e-ocr-45bc244a-9c4b58e3-faces-af6d057c-f12e1279-${{ hashFiles('embedserver/testdata/faces/*') }}
       - name: Stage verified model and photograph fixtures
         shell: bash
         run: .github/actions/kit-retry/kit-retry 3 5 go run .github/scripts/stage-embed-test.go
@@ -83,6 +83,18 @@ jobs:
         env:
           KIT_EMBED_TEST_REQUIRE_HF_SHIM: "1"
         run: go test -race ./...
+      - name: Cache vision model
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ env.KIT_EMBED_TEST_DIR }}/llama-cache
+          key: kennembed-qwen3-vl-2b-q8-0-${{ runner.os }}-${{ runner.arch }}
+      - name: Exercise image chat
+        env:
+          KIT_EMBED_TEST_VISION: "1"
+          KIT_EMBED_TEST_OCR: "1"
+          KIT_EMBED_TEST_OCR_CPU: ${{ runner.os == 'macOS' && '1' || '0' }}
+          LLAMA_CACHE: ${{ env.KIT_EMBED_TEST_DIR }}/llama-cache
+        run: go test -v -timeout 30m ./embedserver -run '^TestNative(Vision|OCR)$'
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: bundle-kennembed-${{ matrix.os }}

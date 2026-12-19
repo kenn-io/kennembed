@@ -36,7 +36,7 @@ def download(url: str, dest: pathlib.Path) -> None:
 def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_digest: str) -> pathlib.Path:
     """Download the llama.cpp source tarball for llama_release and extract headers needed by hfshim."""
     hdr_root = cache / ('llama-headers-' + llama_release)
-    marker = hdr_root / '.ready'
+    marker = hdr_root / '.ready-mtmd'
     if marker.exists():
         return hdr_root
     src_archive = cache / ('llama-src-' + llama_release + '.tar.gz')
@@ -45,7 +45,7 @@ def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_dige
         src_archive.unlink(missing_ok=True)
         raise RuntimeError('llama.cpp source SHA-256 mismatch: ' + src_archive.name)
     prefix = 'llama.cpp-' + llama_release + '/'
-    wanted_dirs = (prefix + 'include/', prefix + 'ggml/include/', prefix + 'common/')
+    wanted_dirs = (prefix + 'include/', prefix + 'ggml/include/', prefix + 'common/', prefix + 'tools/mtmd/')
     tmp_root = pathlib.Path(tempfile.mkdtemp(prefix='.llama-headers-', dir=cache))
     try:
         with tarfile.open(src_archive) as tar:
@@ -61,7 +61,7 @@ def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_dige
                 dest = tmp_root / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(tar.extractfile(member).read())
-        (tmp_root / '.ready').write_text(llama_release + '\n')
+        (tmp_root / '.ready-mtmd').write_text(llama_release + '\n')
         if hdr_root.exists():
             shutil.rmtree(hdr_root)
         os.replace(tmp_root, hdr_root)
@@ -82,6 +82,7 @@ def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: p
         str(hdr_root / 'include'),
         str(hdr_root / 'ggml/include'),
         str(hdr_root / 'common'),
+        str(hdr_root / 'tools/mtmd'),
         str(shim_dir),
     ]
     if target_os == 'darwin':
@@ -89,9 +90,9 @@ def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: p
         cmd = [
             'clang++', '-std=c++17', '-O2', '-fPIC', '-shared', '-fvisibility=hidden',
             *[f'-I{inc}' for inc in includes],
-            str(shim_cpp),
+            str(shim_cpp), str(shim_dir / 'reader.cpp'),
             str(root / 'libllama-common.1.dylib'),
-            str(root / 'libllama.1.dylib'),
+            str(root / 'libllama.1.dylib'), str(root / 'libmtmd.1.dylib'),
             '-Wl,-install_name,@rpath/libkennembed-hf.dylib',
             '-Wl,-rpath,@loader_path',
             '-o', str(out),
@@ -110,9 +111,9 @@ def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: p
         cmd = [
             cxx, '-std=c++17', '-O2', '-fPIC', '-shared', '-fvisibility=hidden',
             *[f'-I{inc}' for inc in includes],
-            str(shim_cpp),
+            str(shim_cpp), str(shim_dir / 'reader.cpp'),
             str(root / 'libllama-common.so.1'),
-            str(root / 'libllama.so.1'),
+            str(root / 'libllama.so.1'), str(root / 'libmtmd.so.1'),
             '-Wl,-rpath,$ORIGIN',
             '-o', str(out),
         ]
@@ -134,7 +135,7 @@ def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: p
                 return subprocess.check_output(f'cmd /d /s /c "{full}"', cwd=str(work), text=True)
 
             libs = []
-            for dll_name in ('llama-common.dll', 'llama.dll'):
+            for dll_name in ('llama-common.dll', 'llama.dll', 'mtmd.dll'):
                 dll_path = root / dll_name
                 exports_txt = run_msvc(f'dumpbin /nologo /exports "{dll_path}"')
                 symbols = []
@@ -163,7 +164,7 @@ def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: p
             inc_flags = ' '.join(f'/I"{inc}"' for inc in includes)
             run_msvc(
                 f'cl /nologo /std:c++17 /O2 /MD /EHsc /LD /DKENN_HF_BUILD {inc_flags} '
-                f'"{shim_cpp}" /Fo:"{work / "hfshim.obj"}" /Fe:"{out_dll}" '
+                f'"{shim_cpp}" "{shim_dir / "reader.cpp"}" /Fe:"{out_dll}" '
                 f'/link /IMPLIB:"{work / "kennembed-hf.lib"}" {" ".join(libs)}'
             )
             # Clean any sidecar files MSVC writes beside the DLL.
@@ -241,6 +242,7 @@ if (args.os, args.arch) in llama:
     if args.os == 'windows':
         renames = {
             'llama.dll': 'llama.dll',
+            'mtmd.dll': 'mtmd.dll',
             'llama-common.dll': 'llama-common.dll',
             'ggml.dll': 'ggml.dll',
             'ggml-base.dll': 'ggml-base.dll',
@@ -269,10 +271,11 @@ if (args.os, args.arch) in llama:
     else:
         prefix = 'llama-' + llama_release + '/'
         if args.os == 'darwin':
-            renames = {prefix + name + '.' + version + '.dylib': name + '.1.dylib' for name, version in [('libllama', '1.1.1'), ('libllama-common', '1.1.1'), ('libggml', '1.2.0'), ('libggml-base', '1.2.0'), ('libggml-cpu', '1.2.0'), ('libggml-blas', '1.2.0'), ('libggml-metal', '1.2.0'), ('libggml-rpc', '1.2.0')]}
+            renames = {prefix + name + '.' + version + '.dylib': name + '.1.dylib' for name, version in [('libllama', '1.1.1'), ('libmtmd', '1.1.1'), ('libllama-common', '1.1.1'), ('libggml', '1.2.0'), ('libggml-base', '1.2.0'), ('libggml-cpu', '1.2.0'), ('libggml-blas', '1.2.0'), ('libggml-metal', '1.2.0'), ('libggml-rpc', '1.2.0')]}
             renames[prefix + 'LICENSE'] = 'llama.cpp-LICENSE'
         else:
             renames = {
+                prefix + 'libmtmd.so.1.1.1': 'libmtmd.so.1',
                 prefix + 'libllama.so.1.1.1': 'libllama.so.1',
                 prefix + 'libllama-common.so.1.1.1': 'libllama-common.so.1',
                 prefix + 'libggml.so.1.2.0': 'libggml.so.1',

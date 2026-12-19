@@ -264,6 +264,7 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		path        string
 		host        string
 		origin      string
 		contentType string
@@ -271,6 +272,7 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 	}{
 		{name: "foreign host", host: "rebind.example:1234", contentType: "application/json", wantStatus: http.StatusForbidden},
 		{name: "foreign origin", origin: "https://site.example", contentType: "application/json", wantStatus: http.StatusForbidden},
+		{name: "text plain chat post", path: chatPath, contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
 		{name: "text plain post", contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
 		{name: "missing content type", contentType: "", wantStatus: http.StatusUnsupportedMediaType},
 		{name: "valid loopback json", origin: "http://127.0.0.1:8080", contentType: "application/json; charset=utf-8", wantStatus: http.StatusOK},
@@ -278,7 +280,11 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			called = false
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, record.Endpoint().BaseURL()+"/v1/embeddings", strings.NewReader(`{"model":"nomic-embed-text","input":"hi"}`))
+			path := tc.path
+			if path == "" {
+				path = "/v1/embeddings"
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, record.Endpoint().BaseURL()+path, strings.NewReader(`{"model":"nomic-embed-text","input":"hi"}`))
 			require.NoError(t, err)
 			if tc.host != "" {
 				req.Host = tc.host
@@ -293,6 +299,11 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 			require.NoError(t, err)
 			defer res.Body.Close()
 			assert.Equal(t, tc.wantStatus, res.StatusCode)
+			if tc.path == chatPath {
+				var body kitError
+				require.NoError(t, json.UnmarshalRead(res.Body, &body))
+				assert.Equal(t, "unsupported_media_type", body.Error.Code)
+			}
 			assert.Equal(t, tc.wantStatus == http.StatusOK, called)
 		})
 	}
