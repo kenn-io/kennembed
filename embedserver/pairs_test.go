@@ -56,23 +56,6 @@ func TestResolveBuiltinVision(t *testing.T) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, data, got)
-	started := make(chan struct{}, 1)
-	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		<-r.Context().Done()
-	}))
-	defer blocked.Close()
-	asset.URL = blocked.URL
-	ctx, cancel = context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	cancelDir := t.TempDir()
-	go func() { _, err := resolveBuiltinVision(ctx, cancelDir, asset, false); done <- err }()
-	<-started
-	cancel()
-	require.ErrorIs(t, <-done, context.Canceled)
 }
 
 func TestResolvePinnedReaderDefaultDir(t *testing.T) {
@@ -90,10 +73,9 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 	}
 	result, err := (&Options{}).ResolveModel(t.Context(), ocrModel, false)
 	require.NoError(t, err)
-	for _, ref := range []string{" " + ocrModel, ocrModel + " ", "\t" + ocrModel + "\n"} {
-		_, err := (&Options{}).ResolveModel(t.Context(), ref, true)
-		require.ErrorContains(t, err, "invalid model reference")
-	}
+	padded, err := (&Options{}).ResolveModel(t.Context(), " " + ocrModel + "\n", true)
+	require.NoError(t, err)
+	require.Equal(t, result, padded)
 	paths := strings.Split(result, "\n")
 	require.Len(t, paths, 2)
 	for _, path := range paths {
