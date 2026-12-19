@@ -12,6 +12,33 @@ server users import `github.com/kenn-io/kennembed/embedserver`.
 See the [installation guide](https://github.com/kenn-io/kit/blob/main/docs/kennembed.md),
 [HTTP contract](openapi.json) and [model comparison](https://github.com/kenn-io/kit/blob/main/docs/embedding-models.md).
 
+## Share cached vectors between two Kit clients
+
+Run [TestProxyLookupFill](embedserver/lookup_test.go) with a synthetic backend
+and two independent in-memory stores. It uses Nemotron 3.5 Embed 8B metadata
+without downloading weights.
+
+```sh
+GOWORK=off go test ./embedserver -run '^TestProxyLookupFill$' -count=1 -v
+```
+
+The standalone command stays on loopback. To host the gateway, mount
+`embedserver.Proxy` on your application's TLS listener, supply a backend
+matching the pinned descriptor and provide a concurrency-safe `VectorCache`.
+Enable `AllowDocuments` for indexing. Authenticate each request in `Authorize`
+and assign a nonempty `Principal.CacheScope` shared only by devices allowed
+to reuse each other's vectors.
+
+Each client keeps its own index. Set the deployment API to `embedconfig.APIKit`,
+use the gateway's HTTPS base URL and pass a device token in `APIKey`.
+Call `LookupEncodeFunc` with the document role and the descriptor's
+`VectorIdentity`, then use that encoder with `vector.Fill`. Include the
+document prefix exactly once in the prepared text.
+
+After the first fill completes, the second client sends only metadata and
+SHA-256 digests for matching inputs. It sends text for misses. A lookup
+error stops the fill.
+
 ## Build from source
 
 Use the Go version in go.mod, Python 3 and a C++ compiler. Stage the verified

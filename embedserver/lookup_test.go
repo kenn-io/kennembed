@@ -1,20 +1,24 @@
 package embedserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/vector"
 )
 
@@ -89,46 +93,95 @@ func backendTexts(b *recordingBackend) []string {
 	return texts
 }
 
-func fillLookup(t *testing.T, c *embedclient.Client, space string, texts ...string) map[int][]vector.ChunkVector {
-	t.Helper()
-	s := &fillStore{saved: make(map[int][]vector.ChunkVector)}
-	for i, text := range texts {
-		s.pending = append(s.pending, vector.Pending[int]{Doc: i, Content: text})
-	}
-	enc, err := c.LookupEncodeFunc(embedconfig.RoleDocument, space)
-	require.NoError(t, err)
-	_, err = vector.Fill(t.Context(), s, 1, enc)
-	require.NoError(t, err)
-	return s.saved
-}
-
 func TestProxyLookupFill(t *testing.T) {
-	cache := &testCache{data: map[VectorKey][]float32{}}
-	backend := &recordingBackend{}
-	h, err := Proxy(backend, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, AllowDocuments: true, Authorize: func(r *http.Request) (Principal, error) {
-		return Principal{CacheScope: r.Header.Get("Authorization")}, nil
-	}})
+	info, ok := embedlocal.TextInfoFor(embedlocal.Nemotron35Embed8BModel)
+	require.True(t, ok)
+	require.NotEmpty(t, info.DocumentPrefix)
+	desc := proxyDescriptor()
+	desc.Model.Name, desc.Model.Dimensions = info.Name, info.Dimensions
+	desc.Roles = embedconfig.Roles{DocumentPrefix: info.DocumentPrefix, QueryPrefix: info.QueryPrefix}
+	space, err := desc.VectorIdentity()
 	require.NoError(t, err)
-	server := httptest.NewServer(h)
+	cache := &testCache{data: map[VectorKey][]float32{}}
+	backend := &recordingBackend{byLength: true}
+	proxy, err := Proxy(backend, ProxyOptions{
+		Descriptor: desc, Cache: cache, AllowDocuments: true,
+		Authorize: func(r *http.Request) (Principal, error) {
+			switch r.Header.Get("Authorization") {
+			case "Bearer device-a", "Bearer device-b":
+				return Principal{CacheScope: "shared", MaxInputs: 2}, nil
+			default:
+				return Principal{}, errors.New("unknown device")
+			}
+		},
+	})
+	require.NoError(t, err)
+
+	// LookupEncodeFunc hashes the prepared input, including the document prefix.
+	const tide = "The lighthouse keeper logged the tide."
+	const fog = "Fog rolled in."
+	first, second := info.DocumentPrefix+tide, info.DocumentPrefix+fog
+	var requestsB atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device-b" {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		requestsB.Add(1)
+		var body bytes.Buffer
+		r.Body = io.NopCloser(io.TeeReader(r.Body, &body))
+		proxy.ServeHTTP(w, r)
+		assert.Equal(t, "/v1/lookup", r.RequestURI)
+		assert.NotContains(t, fmt.Sprint(r.Header), tide)
+		assert.NotContains(t, fmt.Sprint(r.Header), fog)
+		assert.JSONEq(t, fmt.Sprintf(`{"model":%q,"dimensions":%d,"vector_space":%q,"inputs":[
+			{"role":"document","sha256":"%x"},{"role":"document","sha256":"%x"}]}`,
+			info.Name, info.Dimensions, space, sha256.Sum256([]byte(second)), sha256.Sum256([]byte(first))), body.String())
+	}))
 	t.Cleanup(server.Close)
-	client := func(scope string) *embedclient.Client {
-		c, e := embedclient.New(embedclient.Options{Model: proxyDescriptor().Model, Deployment: embedconfig.Deployment{API: embedconfig.APIKit, BaseURL: server.URL, TrustPrivateNetwork: true}, APIKey: scope})
-		require.NoError(t, e)
+	client := func(token string) *embedclient.Client {
+		transport := server.Client().Transport.(*http.Transport).Clone()
+		t.Cleanup(transport.CloseIdleConnections)
+		c, err := embedclient.New(embedclient.Options{
+			Model: desc.Model, Roles: desc.Roles, APIKey: token, HTTP: &http.Client{Transport: transport},
+			Deployment: embedconfig.Deployment{API: embedconfig.APIKit, BaseURL: server.URL + "/v1"},
+			Batch:      embedconfig.Batch{Items: 2},
+		})
+		require.NoError(t, err)
 		return c
 	}
-	a := client("a")
-	fillLookup(t, a, "", "alpha", "beta")
-	fillLookup(t, a, "", "alpha", "beta", "gamma")
-	assert.Equal(t, []string{"alpha", "beta", "gamma"}, backendTexts(backend))
-	fillLookup(t, client("b"), "", "alpha")
-	assert.Equal(t, []string{"alpha", "beta", "gamma", "alpha"}, backendTexts(backend))
-	space, err := proxyDescriptor().VectorIdentity()
-	require.NoError(t, err)
-	query, err := a.LookupEncodeFunc(embedconfig.RoleQuery, space)
-	require.NoError(t, err)
-	_, err = query(t.Context(), []string{"alpha"})
-	require.NoError(t, err)
-	assert.Len(t, backendTexts(backend), 5)
+	fill := func(c *embedclient.Client, texts ...string) map[int][]vector.ChunkVector {
+		t.Helper()
+		s := &fillStore{saved: make(map[int][]vector.ChunkVector)}
+		for i, text := range texts {
+			s.pending = append(s.pending, vector.Pending[int]{Doc: i, Content: text})
+		}
+		enc, err := c.LookupEncodeFunc(embedconfig.RoleDocument, space)
+		require.NoError(t, err)
+		_, err = vector.Fill(t.Context(), s, 1, enc)
+		require.NoError(t, err)
+		return s.saved
+	}
+
+	// A completes one batch before B fills a separate store with reversed IDs.
+	a, b := client("device-a"), client("device-b")
+	savedA := fill(a, first, second)
+	require.Equal(t, 1, backend.calls)
+	embedded := backendTexts(backend)
+	require.Equal(t, []string{first, second}, embedded)
+	require.NotEmpty(t, savedA[0])
+	require.NotEmpty(t, savedA[1])
+	require.NotEqual(t, savedA[0], savedA[1])
+	savedB := fill(b, second, first)
+	require.Equal(t, savedA[0], savedB[1])
+	require.Equal(t, savedA[1], savedB[0])
+	require.EqualValues(t, 1, requestsB.Load())
+	require.Equal(t, embedded, backendTexts(backend))
+
+	// A mixed batch sends only the new passage for inference.
+	third := info.DocumentPrefix + "The harbor cleared."
+	fill(a, first, third)
+	assert.Equal(t, []string{first, second, third}, backendTexts(backend))
 }
 
 func TestProxyLookupAdmissionAndFailures(t *testing.T) {
@@ -259,30 +312,43 @@ func TestProxyLookupSplitsAndDeduplicates(t *testing.T) {
 
 func TestProxyLookupScopeIsolation(t *testing.T) {
 	cache := &testCache{data: map[VectorKey][]float32{}}
-	h, err := Proxy(&recordingBackend{}, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, AllowDocuments: true, Authorize: func(r *http.Request) (Principal, error) {
+	opts := ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, AllowDocuments: true, Authorize: func(r *http.Request) (Principal, error) {
 		return Principal{CacheScope: r.Header.Get("X-Scope")}, nil
-	}})
+	}}
+	h, err := Proxy(&recordingBackend{}, opts)
 	require.NoError(t, err)
 	embed := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), "POST", "/embed", strings.NewReader(`{"model":"example","inputs":[{"role":"query","text":"x"}]}`))
 	req.Header.Set("X-Scope", "a")
 	h.ServeHTTP(embed, req)
 	require.Equal(t, 200, embed.Code)
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("x")))
-	body := fmt.Sprintf(`{"model":"example","inputs":[{"role":"query","sha256":"%s"}]}`, hash)
-	lookup := httptest.NewRecorder()
-	req = httptest.NewRequestWithContext(t.Context(), "POST", "/lookup", strings.NewReader(body))
-	req.Header.Set("X-Scope", "b")
-	h.ServeHTTP(lookup, req)
-	require.Equal(t, 200, lookup.Code)
-	assert.JSONEq(t, `{"model":"example","data":[],"missing":[0]}`, lookup.Body.String())
-	body = fmt.Sprintf(`{"model":"example","inputs":[{"role":"document","sha256":"%s"}]}`, hash)
-	lookup = httptest.NewRecorder()
-	req = httptest.NewRequestWithContext(t.Context(), "POST", "/lookup", strings.NewReader(body))
-	req.Header.Set("X-Scope", "a")
-	h.ServeHTTP(lookup, req)
-	require.Equal(t, 200, lookup.Code)
-	assert.JSONEq(t, `{"model":"example","data":[],"missing":[0]}`, lookup.Body.String())
+
+	// A revised proxy accepts its own identity but cannot reuse the old vector.
+	opts.Descriptor.Model.Revision = "other-revision"
+	revised, err := Proxy(&recordingBackend{}, opts)
+	require.NoError(t, err)
+	space, err := opts.Descriptor.VectorIdentity()
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name               string
+		handler            http.Handler
+		scope, role, space string
+	}{
+		{"scope", h, "b", "query", ""},
+		{"role", h, "a", "document", ""},
+		{"identity", revised, "a", "query", space},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"model":"example","vector_space":%q,"inputs":[{"role":%q,"sha256":"%x"}]}`,
+				tc.space, tc.role, sha256.Sum256([]byte("x")))
+			req := httptest.NewRequestWithContext(t.Context(), "POST", "/lookup", strings.NewReader(body))
+			req.Header.Set("X-Scope", tc.scope)
+			lookup := httptest.NewRecorder()
+			tc.handler.ServeHTTP(lookup, req)
+			require.Equal(t, 200, lookup.Code)
+			assert.JSONEq(t, `{"model":"example","data":[],"missing":[0]}`, lookup.Body.String())
+		})
+	}
 }
 
 func TestProxyLookupInvalidHashIndex(t *testing.T) {
