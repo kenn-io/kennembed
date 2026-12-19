@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: What clients share
+description: Learn what clients share through a local Kennembed process and why an index depends on the model that produced its vectors.
+generated: { by: codex/gpt-6, at: "2026-12-19T21:46:26Z" }
+---
+
 # What clients share
 
 A local server can serve several apps. Kit discovers the process through a

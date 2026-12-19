@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Operate a local server
+description: Connect an app to Kennembed, configure a local server, prepare models for offline use and select a text and image pair.
+generated: { by: codex/gpt-6, at: "2026-12-19T21:46:26Z" }
+---
+
 # Operate a local server
 
 The commands below use a POSIX shell in the extracted bundle directory.

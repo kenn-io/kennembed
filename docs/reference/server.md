@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Server reference
+description: Look up server settings, HTTP endpoints and common startup and inference errors.
+generated: { by: codex/gpt-6, at: "2026-12-19T21:46:26Z" }
+---
+
 # Server reference
 
 Run `./kennembed` to serve in the foreground. Run `./kennembed --help` for

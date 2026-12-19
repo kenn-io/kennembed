@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Run your first local search
+description: Install the Kennembed bundle, load Granite 30M and compare two answers with a local Python search.
+generated: { by: codex/gpt-6, at: "2026-12-19T21:46:26Z" }
+---
+
 # Run your first local search
 
 Which sentence answers “Where is my train?” We'll ask Kennembed for three

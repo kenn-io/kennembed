@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Kennembed documentation
+description: Find the first search tutorial, operating instructions, agent setup checklist and server reference.
+generated: { by: codex/gpt-6, at: "2026-12-19T21:46:26Z" }
+---
+
 # Kennembed documentation
 
 Kennembed turns text and images into vectors on your machine. An application

@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Check a Kennembed setup as a coding agent
+description: Check a local Kennembed installation, verify inference with synthetic inputs and report which server the app uses.
+generated: { by: codex/gpt-6, at: "2026-12-19T21:46:26Z" }
+---
+
 # Check a Kennembed setup as a coding agent
 
 Use this checklist when asked to set up local embeddings or diagnose an app
