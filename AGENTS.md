@@ -1,5 +1,7 @@
 # Documentation
 
+Follow [Kit’s documentation profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md).
+
 Ordinary Markdown pages need OKF frontmatter with `type` (Guide, Reference
 or Explanation), `title`, `description` and `generated`. Record the actual
 author in `generated.by` (`tool/model`, `human:id` or `process:id`) and advance
