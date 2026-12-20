@@ -137,9 +137,14 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 			serveLookup(w, r, maxBody, principal.CacheScope, space, opts.Cache, policy)
 			return
 		}
-		var store func([]embedclient.Input, [][]float32)
-		if opts.Cache != nil {
-			store = func(inputs []embedclient.Input, vectors [][]float32) {
+		encode := func(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+			if coordinator != nil {
+				if keys, ok := independentKeys(principal.CacheScope, space, inputs, mediaRevision); ok {
+					return coordinator.encode(ctx, dims, inputs, keys)
+				}
+			}
+			vectors, err := validatedEncode(ctx, backend.Encode, dims, inputs)
+			if err == nil && opts.Cache != nil {
 				var keys []VectorKey
 				var values [][]float32
 				for i, in := range inputs {
@@ -149,19 +154,8 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 					}
 				}
 				if len(keys) > 0 {
-					opts.Cache.Store(r.Context(), keys, values)
+					opts.Cache.Store(ctx, keys, values)
 				}
-			}
-		}
-		encode := func(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
-			if coordinator != nil {
-				if keys, ok := independentKeys(principal.CacheScope, space, inputs, mediaRevision); ok {
-					return coordinator.encode(ctx, dims, inputs, keys)
-				}
-			}
-			vectors, err := validatedEncode(ctx, backend.Encode, dims, inputs)
-			if err == nil && store != nil {
-				store(inputs, vectors)
 			}
 			return vectors, err
 		}

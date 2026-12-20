@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -603,6 +604,15 @@ func (b *batchRegressionBackend) Encode(_ context.Context, _ int, inputs []embed
 	if b.mode == "short" && len(inputs) > 1 {
 		return [][]float32{{1, 1}}, nil
 	}
+	if b.mode == "transport" {
+		return nil, fmt.Errorf("wrapped: %w", &embedclient.TransportError{Err: io.ErrUnexpectedEOF})
+	}
+	if b.mode == "dimensions" {
+		return nil, fmt.Errorf("wrapped: %w", embedclient.ErrInvalidDimensions)
+	}
+	if b.mode == "endpoint" {
+		return nil, &embedclient.APIError{StatusCode: http.StatusNotFound}
+	}
 	if b.mode == "throttle" {
 		return nil, &embedclient.APIError{StatusCode: http.StatusTooManyRequests}
 	}
@@ -613,17 +623,23 @@ func (b *batchRegressionBackend) Encode(_ context.Context, _ int, inputs []embed
 	return out, nil
 }
 func TestIndependentProxyBatchedMissesAndAmbiguousRetry(t *testing.T) {
-	for _, mode := range []string{"success", "short", "throttle"} {
+	for _, mode := range []string{"success", "short", "throttle", "transport", "dimensions", "endpoint"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				backend := &batchRegressionBackend{mode: mode}
 				h, err := ProxyForIndependentInputs(backend, ProxyOptions{Descriptor: proxyDescriptor(), Cache: &testCache{data: map[VectorKey][]float32{}}, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, func(string) string { return "r1" })
 				require.NoError(t, err)
 				status, vectors, err := proxyMediaRequest(t.Context(), h, "", 1, 2, 3, 4, 5, 6, 7, 8)
-				if mode == "throttle" {
+				if mode == "throttle" || mode == "transport" || mode == "dimensions" || mode == "endpoint" {
 					require.Error(t, err)
-					require.Equal(t, http.StatusTooManyRequests, status)
-					require.Len(t, backend.calls, 1)
+					if mode == "throttle" {
+						require.Equal(t, http.StatusTooManyRequests, status)
+					}
+					synctest.Wait()
+					backend.mu.Lock()
+					count := len(backend.calls)
+					backend.mu.Unlock()
+					require.Equal(t, 1, count)
 					return
 				}
 				require.NoError(t, err)
@@ -684,4 +700,39 @@ func TestIndependentProxyJoinedGoodCallerSurvivesMalformedBatchRow(t *testing.T)
 		require.NoError(t, <-good)
 		require.Error(t, <-batch)
 	})
+}
+
+func TestIndependentProxyJoinedSharedFailures(t *testing.T) {
+	for _, mode := range []string{"transport", "dimensions", "endpoint"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				backing := &testCache{data: map[VectorKey][]float32{}}
+				cache := &gatedLookupCache{testCache: backing, started: make(chan struct{}, 1), release: make(chan struct{})}
+				backend := &batchRegressionBackend{mode: mode}
+				c := &proxyCoordinator{cache: cache, backend: backend, flights: map[VectorKey]*proxyFlight{}}
+				var inputs []embedclient.Input
+				for i := byte(1); i <= 8; i++ {
+					inputs = append(inputs, embedclient.Input{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte{i}})
+				}
+				keys, _ := independentKeys("scope", "space", inputs, func(string) string { return "r" })
+				done := make(chan error, 9)
+				go func() { _, err := c.encode(t.Context(), 2, inputs, keys); done <- err }()
+				<-cache.started
+				for i := range inputs {
+					go func() { _, err := c.encode(t.Context(), 2, inputs[i:i+1], keys[i:i+1]); done <- err }()
+				}
+				synctest.Wait()
+				close(cache.release)
+				for range 9 {
+					require.Error(t, <-done)
+				}
+				synctest.Wait()
+				backend.mu.Lock()
+				count := len(backend.calls)
+				backend.mu.Unlock()
+				require.Equal(t, 1, count)
+				require.Empty(t, backing.data)
+			})
+		})
+	}
 }

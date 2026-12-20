@@ -198,7 +198,7 @@ func Handler(backend embedclient.Backend, models []string) http.Handler {
 				return 0, failure
 			}
 			return dims, nil
-		}, nil)
+		})
 	})
 }
 
@@ -228,7 +228,7 @@ func localModelHandler(local *Local) http.Handler {
 			}
 			selectedModel = model
 			return dims, nil
-		}, nil)
+		})
 	})
 }
 
@@ -522,7 +522,7 @@ func tailHasDocumentRole(dec *jsontext.Decoder) bool {
 	return false
 }
 
-func serveKit(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, maxBody int64, admit func(string, int, []embedclient.Input) (int, *admissionFailure), store func([]embedclient.Input, [][]float32)) {
+func serveKit(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, maxBody int64, admit func(string, int, []embedclient.Input) (int, *admissionFailure)) {
 	openai := strings.HasSuffix(r.URL.Path, "/embeddings")
 	body, ok := readBody(w, r, maxBody)
 	if !ok {
@@ -575,18 +575,11 @@ func serveKit(w http.ResponseWriter, r *http.Request, backend embedclient.Backen
 	}
 	req.Dimensions = dims
 	serveKitEncoded(w, r, backend, req, openai, func(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
-		vectors, err := validatedEncode(ctx, backend.Encode, dims, inputs)
-		if err == nil && store != nil {
-			store(inputs, vectors)
-		}
-		return vectors, err
+		return validatedEncode(ctx, backend.Encode, dims, inputs)
 	})
 }
 
 func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, req kitRequest, openai bool, encode proxyEncode) {
-	if encode == nil {
-		encode = backend.Encode
-	}
 	vectors, err := encode(r.Context(), req.Dimensions, req.Inputs)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -728,8 +721,16 @@ func validVectors(vectors [][]float32, dims int) bool {
 }
 
 func validatedEncode(ctx context.Context, encode proxyEncode, dims int, inputs []embedclient.Input) ([][]float32, error) {
+	vectors, err := encodeBatch(ctx, encode, dims, inputs)
+	if err == nil && !validVectors(vectors, dims) {
+		return nil, errInvalidEmbedding
+	}
+	return vectors, err
+}
+
+func encodeBatch(ctx context.Context, encode proxyEncode, dims int, inputs []embedclient.Input) ([][]float32, error) {
 	vectors, err := encode(ctx, dims, inputs)
-	if err == nil && (len(vectors) != len(inputs) || !validVectors(vectors, dims)) {
+	if err == nil && len(vectors) != len(inputs) {
 		return nil, errInvalidEmbedding
 	}
 	return vectors, err

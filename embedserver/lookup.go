@@ -152,17 +152,25 @@ func serveLookup(w http.ResponseWriter, r *http.Request, maxBody int64, scope, s
 }
 
 func validatedLookup(ctx context.Context, cache VectorCache, keys []VectorKey, dims int) ([][]float32, error) {
-	vectors, err := cache.Lookup(ctx, keys)
+	vectors, err := lookupBatch(ctx, cache, keys)
 	if err != nil {
 		return nil, err
-	}
-	if len(vectors) != len(keys) {
-		return nil, errInvalidCache
 	}
 	for _, v := range vectors {
 		if v != nil && !validVector(v, dims) {
 			return nil, errInvalidCache
 		}
+	}
+	return vectors, nil
+}
+
+func lookupBatch(ctx context.Context, cache VectorCache, keys []VectorKey) ([][]float32, error) {
+	vectors, err := cache.Lookup(ctx, keys)
+	if err != nil {
+		return nil, errCacheLookup
+	}
+	if len(vectors) != len(keys) {
+		return nil, errInvalidCache
 	}
 	return vectors, nil
 }

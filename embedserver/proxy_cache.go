@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,14 +154,9 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 			c.publish(j, i, nil, errRetryFlight)
 		}
 	}()
-	values, err := c.cache.Lookup(j.ctx, j.keys)
+	values, err := lookupBatch(j.ctx, c.cache, j.keys)
 	if j.ctx.Err() != nil {
 		return
-	}
-	if err != nil {
-		err = errCacheLookup
-	} else if len(values) != len(j.keys) {
-		err = errInvalidCache
 	}
 	if err != nil {
 		c.mu.Lock()
@@ -201,18 +195,15 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 	for k, i := range misses {
 		inputs[k] = j.inputs[i]
 	}
-	vectors, encodeErr := c.backend.Encode(j.ctx, dims, inputs)
+	vectors, encodeErr := encodeBatch(j.ctx, c.backend.Encode, dims, inputs)
 	if j.ctx.Err() != nil {
 		return
 	}
-	if encodeErr != nil || len(vectors) != len(misses) {
-		if encodeErr == nil {
-			encodeErr = errInvalidEmbedding
-		}
+	if encodeErr != nil {
 		api, isAPI := errors.AsType[*embedclient.APIError](encodeErr)
 		var netErr net.Error
-		var urlErr *url.Error
-		if len(misses) == 1 || errors.As(encodeErr, &netErr) || errors.As(encodeErr, &urlErr) || (isAPI && (api.CredentialsRejected() || api.Retryable() || api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= 500)) {
+		var transport *embedclient.TransportError
+		if len(misses) == 1 || errors.As(encodeErr, &netErr) || errors.As(encodeErr, &transport) || errors.Is(encodeErr, embedclient.ErrInvalidDimensions) || (isAPI && (api.CredentialsRejected() || api.Retryable() || api.StatusCode == http.StatusNotFound)) {
 			c.mu.Lock()
 			if j.ctx.Err() != nil {
 				c.mu.Unlock()
@@ -234,12 +225,9 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 			if !needed {
 				return
 			}
-			result, e := c.backend.Encode(j.ctx, dims, []embedclient.Input{j.inputs[i]})
+			result, e := validatedEncode(j.ctx, c.backend.Encode, dims, []embedclient.Input{j.inputs[i]})
 			if j.ctx.Err() != nil {
 				return
-			}
-			if e == nil && (len(result) != 1 || !validVector(result[0], dims)) {
-				e = errInvalidEmbedding
 			}
 			if e != nil {
 				c.mu.Lock()
