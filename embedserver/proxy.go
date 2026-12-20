@@ -37,8 +37,7 @@ type VectorKey struct {
 // A vector with the wrong dimension, non-finite values, or all zero values fails the entire lookup with 500 internal_error.
 // Implementations must be safe for concurrent use. Store reports failures through
 // the application's own logging; while Store keeps failing, later lookups miss and the provider is called again until a write succeeds.
-// Proxy stores inline with the request context. ProxyForIndependentInputs shares
-// work and requires Store to complete synchronously and honor cancellation.
+// Proxy stores inline with the request context and can duplicate cold fills.
 type VectorCache interface {
 	Lookup(context.Context, []VectorKey) ([][]float32, error)
 	Store(context.Context, []VectorKey, [][]float32)
@@ -104,7 +103,7 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 	if independent {
 		coordinator = &proxyCoordinator{cache: opts.Cache, backend: backend, flights: make(map[VectorKey]*proxyFlight)}
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !checkKitRoute(w, r, opts.Cache != nil) {
 			return
 		}
@@ -160,8 +159,7 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 			return vectors, err
 		}
 		serveKitProxy(w, r, backend, maxBody, policy, encode)
-	})
-	return handler, nil
+	}), nil
 }
 
 func textVectorKey(scope, space string, in embedclient.Input) VectorKey {

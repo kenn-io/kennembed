@@ -127,7 +127,7 @@ func serveLookup(w http.ResponseWriter, r *http.Request, maxBody int64, scope, s
 		return
 	}
 	dims := policy.dimensions
-	vectors, err := validatedLookup(r.Context(), cache, keys, dims)
+	vectors, err := lookupBatch(r.Context(), cache, keys)
 	if err != nil {
 		if r.Context().Err() == nil {
 			if errors.Is(err, errInvalidCache) {
@@ -145,23 +145,14 @@ func serveLookup(w http.ResponseWriter, r *http.Request, maxBody int64, scope, s
 			missing = append(missing, i)
 			continue
 		}
+		if !validVector(v, dims) {
+			writeError(w, 500, "internal_error", "invalid cache response")
+			return
+		}
 		data = append(data, item{Index: i, Embedding: encodeEmbedding(v, req.Encoding)})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.MarshalWrite(w, map[string]any{"model": req.Model, "data": data, "missing": missing})
-}
-
-func validatedLookup(ctx context.Context, cache VectorCache, keys []VectorKey, dims int) ([][]float32, error) {
-	vectors, err := lookupBatch(ctx, cache, keys)
-	if err != nil {
-		return nil, err
-	}
-	for _, v := range vectors {
-		if v != nil && !validVector(v, dims) {
-			return nil, errInvalidCache
-		}
-	}
-	return vectors, nil
 }
 
 func lookupBatch(ctx context.Context, cache VectorCache, keys []VectorKey) ([][]float32, error) {

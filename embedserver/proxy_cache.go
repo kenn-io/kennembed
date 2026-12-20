@@ -24,12 +24,11 @@ type proxyCoordinator struct {
 	flights map[VectorKey]*proxyFlight
 }
 type proxyFlight struct {
-	job      *proxyJob
-	done     chan struct{}
-	waiters  int
-	vector   []float32
-	err      error
-	finished bool
+	job     *proxyJob
+	done    chan struct{}
+	waiters int
+	vector  []float32
+	err     error
 }
 type proxyJob struct {
 	ctx     context.Context
@@ -42,7 +41,6 @@ type proxyJob struct {
 func independentKeys(scope, space string, inputs []embedclient.Input, revision func(string) string) ([]VectorKey, bool) {
 	keys := make([]VectorKey, len(inputs))
 	for i, in := range inputs {
-		keys[i] = VectorKey{Scope: scope, Space: space, Role: in.Role}
 		if in.MediaType == "" {
 			keys[i] = textVectorKey(scope, space, in)
 			continue
@@ -54,6 +52,7 @@ func independentKeys(scope, space string, inputs []embedclient.Input, revision f
 		if strings.TrimSpace(rev) == "" {
 			return nil, false
 		}
+		keys[i] = VectorKey{Scope: scope, Role: in.Role}
 		keys[i].Space = "media/" + strconv.Quote(space) + "/" + strconv.Quote(rev) + "/" + strconv.Quote(in.MediaType)
 		keys[i].SHA256 = sha256.Sum256(in.Data)
 	}
@@ -75,22 +74,17 @@ func (c *proxyCoordinator) encodeOnce(ctx context.Context, dims int, inputs []em
 	c.mu.Lock()
 	jobCtx, cancel := context.WithCancel(context.Background())
 	job := &proxyJob{ctx: jobCtx, cancel: cancel}
-	unique := make(map[VectorKey]*proxyFlight)
 	ordered := make([]*proxyFlight, len(keys))
 	for i, key := range keys {
-		f := unique[key]
+		f := c.flights[key]
 		if f == nil {
-			f = c.flights[key]
-			if f == nil {
-				f = &proxyFlight{job: job, done: make(chan struct{})}
-				c.flights[key] = f
-				job.keys = append(job.keys, key)
-				job.inputs = append(job.inputs, inputs[i])
-				job.flights = append(job.flights, f)
-			}
-			f.waiters++
-			unique[key] = f
+			f = &proxyFlight{job: job, done: make(chan struct{})}
+			c.flights[key] = f
+			job.keys = append(job.keys, key)
+			job.inputs = append(job.inputs, inputs[i])
+			job.flights = append(job.flights, f)
 		}
+		f.waiters++
 		ordered[i] = f
 	}
 	c.mu.Unlock()
@@ -102,14 +96,14 @@ func (c *proxyCoordinator) encodeOnce(ctx context.Context, dims int, inputs []em
 	defer func() {
 		c.mu.Lock()
 		jobs := make(map[*proxyJob]bool)
-		for _, f := range unique {
+		for _, f := range ordered {
 			f.waiters--
 			jobs[f.job] = true
 		}
 		for j := range jobs {
 			active := false
-			for _, f := range j.flights {
-				if !f.finished && f.waiters > 0 {
+			for i, f := range j.flights {
+				if f.waiters > 0 && c.flights[j.keys[i]] == f {
 					active = true
 					break
 				}
@@ -136,38 +130,29 @@ func (c *proxyCoordinator) encodeOnce(ctx context.Context, dims int, inputs []em
 }
 func (c *proxyCoordinator) publish(j *proxyJob, i int, v []float32, err error) {
 	f := j.flights[i]
-	if f.finished {
+	if c.flights[j.keys[i]] != f {
 		return
 	}
-	f.vector, f.err, f.finished = v, err, true
-	if c.flights[j.keys[i]] == f {
-		delete(c.flights, j.keys[i])
-	}
+	f.vector, f.err = v, err
+	delete(c.flights, j.keys[i])
 	close(f.done)
 }
 func (c *proxyCoordinator) run(j *proxyJob, dims int) {
+	failure := errRetryFlight
 	defer func() {
-		j.cancel()
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if j.ctx.Err() != nil {
+			failure = errRetryFlight
+		}
+		j.cancel()
 		for i := range j.flights {
-			c.publish(j, i, nil, errRetryFlight)
+			c.publish(j, i, nil, failure)
 		}
 	}()
 	values, err := lookupBatch(j.ctx, c.cache, j.keys)
-	if j.ctx.Err() != nil {
-		return
-	}
 	if err != nil {
-		c.mu.Lock()
-		if j.ctx.Err() != nil {
-			c.mu.Unlock()
-			return
-		}
-		for i := range j.flights {
-			c.publish(j, i, nil, err)
-		}
-		c.mu.Unlock()
+		failure = err
 		return
 	}
 	var misses []int
@@ -204,38 +189,22 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 		var netErr net.Error
 		var transport *embedclient.TransportError
 		if len(misses) == 1 || errors.As(encodeErr, &netErr) || errors.As(encodeErr, &transport) || errors.Is(encodeErr, embedclient.ErrInvalidDimensions) || (isAPI && (api.CredentialsRejected() || api.Retryable() || api.StatusCode == http.StatusNotFound)) {
-			c.mu.Lock()
-			if j.ctx.Err() != nil {
-				c.mu.Unlock()
-				return
-			}
-			for _, i := range misses {
-				c.publish(j, i, nil, encodeErr)
-			}
-			c.mu.Unlock()
+			failure = encodeErr
 			return
 		}
 		retry := func(i int) {
-			if j.ctx.Err() != nil {
-				return
-			}
 			c.mu.Lock()
-			needed := j.flights[i].waiters > 0
+			needed := j.ctx.Err() == nil && j.flights[i].waiters > 0
 			c.mu.Unlock()
 			if !needed {
 				return
 			}
 			result, e := validatedEncode(j.ctx, c.backend.Encode, dims, []embedclient.Input{j.inputs[i]})
-			if j.ctx.Err() != nil {
-				return
-			}
 			if e != nil {
 				c.mu.Lock()
-				if j.ctx.Err() != nil {
-					c.mu.Unlock()
-					return
+				if j.ctx.Err() == nil {
+					c.publish(j, i, nil, e)
 				}
-				c.publish(j, i, nil, e)
 				c.mu.Unlock()
 				return
 			}
@@ -251,14 +220,12 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 				}
 			})
 		}
+	send:
 		for _, i := range misses {
 			select {
 			case work <- i:
 			case <-j.ctx.Done():
-				break
-			}
-			if j.ctx.Err() != nil {
-				break
+				break send
 			}
 		}
 		close(work)
@@ -293,9 +260,6 @@ func (c *proxyCoordinator) storeAndPublish(j *proxyJob, indices []int, vectors [
 		keys[k] = j.keys[i]
 	}
 	c.cache.Store(j.ctx, keys, vectors)
-	if j.ctx.Err() != nil {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if j.ctx.Err() != nil {
