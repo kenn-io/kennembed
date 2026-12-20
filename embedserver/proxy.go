@@ -144,7 +144,7 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 				var values [][]float32
 				for i, in := range inputs {
 					if in.MediaType == "" {
-						keys = append(keys, VectorKey{principal.CacheScope, space, in.Role, embedclient.HashText(in.Text)})
+						keys = append(keys, textVectorKey(principal.CacheScope, space, in))
 						values = append(values, vectors[i])
 					}
 				}
@@ -153,17 +153,22 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 				}
 			}
 		}
-		var encode proxyEncode
-		if coordinator != nil {
-			encode = func(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
-				keys, ok := independentKeys(principal.CacheScope, space, inputs, mediaRevision)
-				if !ok {
-					return backend.Encode(ctx, dims, inputs)
+		encode := func(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+			if coordinator != nil {
+				if keys, ok := independentKeys(principal.CacheScope, space, inputs, mediaRevision); ok {
+					return coordinator.encode(ctx, dims, inputs, keys)
 				}
-				store = nil
-				return coordinator.encode(ctx, dims, inputs, keys)
 			}
+			vectors, err := validatedEncode(ctx, backend.Encode, dims, inputs)
+			if err == nil && store != nil {
+				store(inputs, vectors)
+			}
+			return vectors, err
 		}
-		serveKitProxy(w, r, backend, maxBody, policy, &store, encode)
+		serveKitProxy(w, r, backend, maxBody, policy, encode)
 	}), nil
+}
+
+func textVectorKey(scope, space string, in embedclient.Input) VectorKey {
+	return VectorKey{scope, space, in.Role, embedclient.HashText(in.Text)}
 }

@@ -26,15 +26,9 @@ type gatedIndependentBackend struct {
 	release chan struct{}
 }
 
-type unsupportedIndependentBackend struct{}
-
-func (unsupportedIndependentBackend) Encode(context.Context, int, []embedclient.Input) ([][]float32, error) {
-	return nil, embedmodel.ErrUnsupportedContent
-}
-
 func TestIndependentProxyUncertifiedMediaPreservesUnsupportedError(t *testing.T) {
 	cache := &testCache{data: map[VectorKey][]float32{}}
-	h, err := ProxyForIndependentInputs(unsupportedIndependentBackend{}, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, nil)
+	h, err := ProxyForIndependentInputs(errorBackend{embedmodel.ErrUnsupportedContent}, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, nil)
 	require.NoError(t, err)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/embed", strings.NewReader(`{"model":"example","inputs":[{"role":"query","media_type":"image/png","data":"c3ludGhldGlj"}]}`)))
@@ -418,4 +412,55 @@ func TestIndependentProxyBackendFailureInvalidVectorsAndRetry(t *testing.T) {
 	got, err := c.encode(t.Context(), 2, in, keys)
 	require.NoError(t, err)
 	require.Equal(t, [][]float32{{1, 2}}, got)
+}
+
+func TestIndependentProxyRevisionBytesStayDistinct(t *testing.T) {
+	input := []embedclient.Input{{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("synthetic")}}
+	a, ok := independentKeys("scope", "space", input, func(string) string { return "recipe" })
+	require.True(t, ok)
+	b, ok := independentKeys("scope", "space", input, func(string) string { return " recipe " })
+	require.True(t, ok)
+	require.NotEqual(t, a, b)
+	_, ok = independentKeys("scope", "space", input, func(string) string { return "  " })
+	require.False(t, ok)
+}
+
+type selectiveIndependentBackend struct{}
+
+func (selectiveIndependentBackend) Encode(_ context.Context, _ int, in []embedclient.Input) ([][]float32, error) {
+	if in[0].MediaType != "" {
+		return nil, embedmodel.ErrUnsupportedContent
+	}
+	return [][]float32{{1, 2}}, nil
+}
+
+func TestIndependentProxyFailureIsolation(t *testing.T) {
+	input := []embedclient.Input{{Role: embedconfig.RoleQuery, Text: "synthetic"}, {Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("invalid synthetic")}}
+	keys, _ := independentKeys("scope", "space", input, func(string) string { return "r1" })
+	for _, badCache := range []bool{false, true} {
+		cache := &testCache{data: map[VectorKey][]float32{}}
+		if badCache {
+			cache.data[keys[0]] = []float32{1, 2}
+			cache.data[keys[1]] = []float32{0, 0}
+		}
+		c := &proxyCoordinator{cache: cache, backend: selectiveIndependentBackend{}, flights: map[VectorKey]*proxyFlight{}}
+		_, err := c.encode(t.Context(), 2, input, keys)
+		if badCache {
+			require.ErrorIs(t, err, errInvalidCache)
+		} else {
+			require.ErrorIs(t, err, embedmodel.ErrUnsupportedContent)
+		}
+		got, err := c.encode(t.Context(), 2, input[:1], keys[:1])
+		require.NoError(t, err)
+		require.Equal(t, [][]float32{{1, 2}}, got)
+	}
+}
+
+func TestIndependentProxyCacheErrorOrigin(t *testing.T) {
+	cache := &testCache{data: map[VectorKey][]float32{}, err: fmt.Errorf("cache: %w", embedclient.ErrInvalidDimensions)}
+	h, err := ProxyForIndependentInputs(selectiveIndependentBackend{}, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, nil)
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/embed", strings.NewReader(`{"model":"example","inputs":[{"role":"query","text":"synthetic"}]}`)))
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
 }
