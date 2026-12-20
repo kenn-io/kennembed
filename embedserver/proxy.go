@@ -37,8 +37,8 @@ type VectorKey struct {
 // A vector with the wrong dimension, non-finite values, or all zero values fails the entire lookup with 500 internal_error.
 // Implementations must be safe for concurrent use. Store reports failures through
 // the application's own logging; while Store keeps failing, later lookups miss and the provider is called again until a write succeeds.
-// Store runs inline with the request context, so it can delay the response and be canceled on disconnect or deadline.
-// The cache fills after a completed embed, so simultaneous cold requests for the same key can each call the provider once.
+// Proxy stores inline with the request context. ProxyForIndependentInputs shares
+// work and requires Store to complete synchronously and honor cancellation.
 type VectorCache interface {
 	Lookup(context.Context, []VectorKey) ([][]float32, error)
 	Store(context.Context, []VectorKey, [][]float32)
@@ -64,6 +64,23 @@ type ProxyOptions struct {
 // An Authorize hook that reads the body must cap it and restore r.Body for the gateway.
 // Negative MaxInputs or MaxBytes, or a blank CacheScope when Cache is set, produces 500 internal_error.
 func Proxy(backend embedclient.Backend, opts ProxyOptions) (http.Handler, error) {
+	return proxy(backend, opts, false, nil)
+}
+
+// ProxyForIndependentInputs enables scoped reuse for independent inputs. The
+// caller certifies that results and errors depend only on each input and key,
+// even when inputs are regrouped. Reuse must be authorized within each scope;
+// credentials must be service-owned, operations bounded and cancellation-aware,
+// and cache writes synchronous. mediaRevision identifies the complete media
+// preprocessing recipe; a blank revision disables sharing for that batch.
+func ProxyForIndependentInputs(backend embedclient.Backend, opts ProxyOptions, mediaRevision func(string) string) (http.Handler, error) {
+	if opts.Cache == nil {
+		return nil, errors.New("embed proxy: independent inputs require a cache")
+	}
+	return proxy(backend, opts, true, mediaRevision)
+}
+
+func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, mediaRevision func(string) string) (http.Handler, error) {
 	if backend == nil {
 		return nil, errors.New("embed proxy: nil backend")
 	}
@@ -83,6 +100,10 @@ func Proxy(backend embedclient.Backend, opts ProxyOptions) (http.Handler, error)
 	}
 	model := strings.TrimSpace(opts.Descriptor.Model.Name)
 	dimensions := opts.Descriptor.Model.Dimensions
+	var coordinator *proxyCoordinator
+	if independent {
+		coordinator = &proxyCoordinator{cache: opts.Cache, backend: backend, flights: make(map[VectorKey]*proxyFlight)}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !checkKitRoute(w, r, opts.Cache != nil) {
 			return
@@ -132,6 +153,17 @@ func Proxy(backend embedclient.Backend, opts ProxyOptions) (http.Handler, error)
 				}
 			}
 		}
-		serveKitProxy(w, r, backend, maxBody, policy, store)
+		var encode proxyEncode
+		if coordinator != nil {
+			encode = func(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+				keys, ok := independentKeys(principal.CacheScope, space, inputs, mediaRevision)
+				if !ok {
+					return backend.Encode(ctx, dims, inputs)
+				}
+				store = nil
+				return coordinator.encode(ctx, dims, inputs, keys)
+			}
+		}
+		serveKitProxy(w, r, backend, maxBody, policy, &store, encode)
 	}), nil
 }

@@ -316,7 +316,9 @@ type kitResponse struct {
 	Object string `json:"object,omitempty"`
 }
 
-func serveKitProxy(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, maxBody int64, policy proxyAdmitPolicy, store func([]embedclient.Input, [][]float32)) {
+type proxyEncode func(context.Context, int, []embedclient.Input) ([][]float32, error)
+
+func serveKitProxy(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, maxBody int64, policy proxyAdmitPolicy, store *func([]embedclient.Input, [][]float32), encode proxyEncode) {
 	openai := strings.HasSuffix(r.URL.Path, "/embeddings")
 	body, ok := readBody(w, r, maxBody)
 	if !ok {
@@ -472,7 +474,7 @@ func serveKitProxy(w http.ResponseWriter, r *http.Request, backend embedclient.B
 		Dimensions: policy.dimensions,
 		Encoding:   raw.Encoding,
 		Inputs:     inputs,
-	}, openai, store)
+	}, openai, store, encode)
 }
 
 // tailHasDocumentRole scans remaining elements of an opened JSON array in
@@ -572,11 +574,14 @@ func serveKit(w http.ResponseWriter, r *http.Request, backend embedclient.Backen
 		return
 	}
 	req.Dimensions = dims
-	serveKitEncoded(w, r, backend, req, openai, store)
+	serveKitEncoded(w, r, backend, req, openai, &store, nil)
 }
 
-func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, req kitRequest, openai bool, store func([]embedclient.Input, [][]float32)) {
-	vectors, err := backend.Encode(r.Context(), req.Dimensions, req.Inputs)
+func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient.Backend, req kitRequest, openai bool, store *func([]embedclient.Input, [][]float32), encode proxyEncode) {
+	if encode == nil {
+		encode = backend.Encode
+	}
+	vectors, err := encode(r.Context(), req.Dimensions, req.Inputs)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -590,6 +595,10 @@ func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient
 		}
 		if errors.Is(err, errInvalidEmbedding) {
 			writeError(w, 500, "internal_error", "invalid backend response")
+			return
+		}
+		if errors.Is(err, errInvalidCache) {
+			writeError(w, 500, "internal_error", "invalid cache response")
 			return
 		}
 		if errors.Is(err, embedclient.ErrInvalidDimensions) {
@@ -650,8 +659,8 @@ func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient
 		writeError(w, 500, "internal_error", "invalid backend response")
 		return
 	}
-	if store != nil {
-		store(req.Inputs, vectors)
+	if store != nil && *store != nil {
+		(*store)(req.Inputs, vectors)
 	}
 	data := make([]item, len(vectors))
 	for i, v := range vectors {

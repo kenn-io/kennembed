@@ -8,7 +8,10 @@
 // contract on an application listener for authorized callers pinned to one
 // model. An optional cache keys validated vectors by scope, vector identity,
 // role, and SHA-256 of text as sent; lookups are charged to the request limiter
-// and require a nonblank scope. kennembed serves /v1/embed through Handler and
+// and require a nonblank scope. ProxyForIndependentInputs opts into shared
+// inference for independent inputs; eligible media uses a tagged space containing
+// its exact type and preprocessing revision. Cache implementations must retain
+// the full space value to keep media separate from text. kennembed serves /v1/embed through Handler and
 // keeps its own /v1/embeddings handler and usage response. The HTTP contract is
 // at https://github.com/kenn-io/kit/blob/main/docs/embedding-http.md. Indexed
 // float or base64 float32 vectors are L2-normalized after selecting the
