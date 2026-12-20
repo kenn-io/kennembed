@@ -80,6 +80,11 @@ func ProxyForIndependentInputs(backend embedclient.Backend, opts ProxyOptions, m
 	return proxy(backend, opts, true, mediaRevision)
 }
 
+type independentProxyHandler struct {
+	http.Handler
+	coordinator *proxyCoordinator
+}
+
 func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, mediaRevision func(string) string) (http.Handler, error) {
 	if backend == nil {
 		return nil, errors.New("embed proxy: nil backend")
@@ -104,7 +109,7 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 	if independent {
 		coordinator = &proxyCoordinator{cache: opts.Cache, backend: backend, flights: make(map[VectorKey]*proxyFlight)}
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !checkKitRoute(w, r, opts.Cache != nil) {
 			return
 		}
@@ -166,7 +171,11 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 			return vectors, err
 		}
 		serveKitProxy(w, r, backend, maxBody, policy, encode)
-	}), nil
+	})
+	if coordinator != nil {
+		return &independentProxyHandler{handler, coordinator}, nil
+	}
+	return handler, nil
 }
 
 func textVectorKey(scope, space string, in embedclient.Input) VectorKey {

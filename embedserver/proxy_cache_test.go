@@ -2,6 +2,8 @@ package embedserver
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -463,4 +465,316 @@ func TestIndependentProxyCacheErrorOrigin(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/embed", strings.NewReader(`{"model":"example","inputs":[{"role":"query","text":"synthetic"}]}`)))
 	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+}
+
+type gatedLookupCache struct {
+	*testCache
+	started chan struct{}
+	release chan struct{}
+}
+
+func (c *gatedLookupCache) Lookup(ctx context.Context, keys []VectorKey) ([][]float32, error) {
+	select {
+	case c.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-c.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return c.testCache.Lookup(ctx, keys)
+}
+
+func waitForWaiters(t *testing.T, c *proxyCoordinator, key VectorKey, n int) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		c.mu.Lock()
+		f := c.flights[key]
+		joined := f != nil && f.waiters == n
+		c.mu.Unlock()
+		if joined {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("waiters did not join")
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+func awaitProxyResult(t *testing.T, ch <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not finish")
+		return nil
+	}
+}
+
+func TestIndependentProxyJoinedFailureIsolationAndCancellation(t *testing.T) {
+	inputs := []embedclient.Input{{Role: embedconfig.RoleQuery, Text: "synthetic"}, {Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("corrupt")}}
+	keys, _ := independentKeys("scope", "space", inputs, func(string) string { return "r1" })
+	for _, corruptCache := range []bool{false, true} {
+		t.Run(fmt.Sprint("cache=", corruptCache), func(t *testing.T) {
+			backing := &testCache{data: map[VectorKey][]float32{}}
+			if corruptCache {
+				backing.data[keys[0]] = []float32{1, 2}
+				backing.data[keys[1]] = []float32{0, 0}
+			}
+			cache := &gatedLookupCache{testCache: backing, started: make(chan struct{}, 1), release: make(chan struct{})}
+			var release sync.Once
+			t.Cleanup(func() { release.Do(func() { close(cache.release) }) })
+			c := &proxyCoordinator{cache: cache, backend: selectiveIndependentBackend{}, flights: map[VectorKey]*proxyFlight{}}
+			batch, single, canceled := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+			go func() { _, err := c.encode(t.Context(), 2, inputs, keys); batch <- err }()
+			select {
+			case <-cache.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("lookup did not start")
+			}
+			go func() {
+				v, err := c.encode(t.Context(), 2, inputs[:1], keys[:1])
+				if err == nil && (len(v) != 1 || len(v[0]) != 2 || v[0][0] != 1) {
+					err = fmt.Errorf("unexpected vector %v", v)
+				}
+				single <- err
+			}()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() { _, err := c.encode(ctx, 2, inputs[:1], keys[:1]); canceled <- err }()
+			waitForWaiters(t, c, keys[0], 3)
+			cancel()
+			require.ErrorIs(t, awaitProxyResult(t, canceled), context.Canceled)
+			release.Do(func() { close(cache.release) })
+			require.NoError(t, awaitProxyResult(t, single))
+			if corruptCache {
+				require.ErrorIs(t, awaitProxyResult(t, batch), errInvalidCache)
+			} else {
+				require.ErrorIs(t, awaitProxyResult(t, batch), embedmodel.ErrUnsupportedContent)
+			}
+		})
+	}
+}
+
+type orderedMediaBackend struct {
+	mu      sync.Mutex
+	counts  map[byte]int
+	started chan struct{}
+	release chan struct{}
+	value   float32
+}
+
+func (b *orderedMediaBackend) Encode(ctx context.Context, _ int, inputs []embedclient.Input) ([][]float32, error) {
+	out := make([][]float32, len(inputs))
+	for i, in := range inputs {
+		b.mu.Lock()
+		b.counts[in.Data[0]]++
+		b.mu.Unlock()
+		if b.started != nil {
+			select {
+			case b.started <- struct{}{}:
+			default:
+			}
+		}
+		if b.release != nil {
+			select {
+			case <-b.release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		v := float32(in.Data[0])
+		if b.value != 0 {
+			v = b.value
+		}
+		out[i] = []float32{v, 1}
+	}
+	return out, nil
+}
+func mediaBody(bytes ...byte) string {
+	inputs := make([]map[string]string, len(bytes))
+	for i, v := range bytes {
+		inputs[i] = map[string]string{"role": "query", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString([]byte{v})}
+	}
+	body, _ := json.Marshal(map[string]any{"model": "example", "inputs": inputs})
+	return string(body)
+}
+func proxyMediaRequest(ctx context.Context, h http.Handler, token string, bytes ...byte) (int, [][]float32, error) {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/embed", strings.NewReader(mediaBody(bytes...)))
+	req.Header.Set("Authorization", token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var response struct {
+		Data []struct {
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+	}
+	if w.Code != http.StatusOK {
+		return w.Code, nil, fmt.Errorf("status %d: %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		return w.Code, nil, err
+	}
+	vectors := make([][]float32, len(response.Data))
+	for i, item := range response.Data {
+		vectors[i] = item.Embedding
+	}
+	return w.Code, vectors, nil
+}
+func TestIndependentProxySixClientsMixedOrderedOverlap(t *testing.T) {
+	cache := &testCache{data: map[VectorKey][]float32{}}
+	backend := &orderedMediaBackend{counts: map[byte]int{}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(backend.release) }) })
+	limiters := make([]*atomicLimiter, 6)
+	for i := range limiters {
+		limiters[i] = &atomicLimiter{}
+	}
+	h, err := ProxyForIndependentInputs(backend, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(r *http.Request) (Principal, error) {
+		for i, l := range limiters {
+			if r.Header.Get("Authorization") == fmt.Sprint(i) {
+				return Principal{CacheScope: "scope", Requests: l}, nil
+			}
+		}
+		return Principal{}, errors.New("bad token")
+	}}, func(string) string { return "r1" })
+	require.NoError(t, err)
+	results := make(chan error, 20)
+	for i := range 20 {
+		go func(i int) {
+			order := []byte{11, 22, 11}
+			if i%2 != 0 {
+				order = []byte{22, 11, 22}
+			}
+			_, vectors, e := proxyMediaRequest(t.Context(), h, fmt.Sprint(i%6), order...)
+			if e == nil {
+				for j, v := range vectors {
+					if len(v) != 2 || v[0] != float32(order[j]) || v[1] != 1 {
+						e = fmt.Errorf("order %v got %v", order, vectors)
+						break
+					}
+				}
+				if len(vectors) != len(order) {
+					e = fmt.Errorf("wrong count %v", vectors)
+				}
+			}
+			results <- e
+		}(i)
+	}
+	select {
+	case <-backend.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("backend did not start")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		total := 0
+		for _, l := range limiters {
+			l.mu.Lock()
+			total += l.count
+			l.mu.Unlock()
+		}
+		if total == 20 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("requests not admitted")
+		}
+		runtime.Gosched()
+	}
+
+	space, err := proxyDescriptor().VectorIdentity()
+	require.NoError(t, err)
+	inputs := []embedclient.Input{{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte{11}}, {Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte{22}}}
+	keys, _ := independentKeys("scope", space, inputs, func(string) string { return "r1" })
+	coordinator := h.(*independentProxyHandler).coordinator
+	waitForWaiters(t, coordinator, keys[0], 20)
+	waitForWaiters(t, coordinator, keys[1], 20)
+	release.Do(func() { close(backend.release) })
+	for range 20 {
+		require.NoError(t, awaitProxyResult(t, results))
+	}
+	for i, l := range limiters {
+		l.mu.Lock()
+		got := l.count
+		l.mu.Unlock()
+		expected := 3
+		if i < 2 {
+			expected = 4
+		}
+		require.Equal(t, expected, got)
+	}
+	_, vectors, err := proxyMediaRequest(t.Context(), h, "0", 22, 11)
+	require.NoError(t, err)
+	require.Equal(t, [][]float32{{22, 1}, {11, 1}}, vectors)
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	require.Equal(t, map[byte]int{11: 1, 22: 1}, backend.counts)
+}
+func TestIndependentProxySharedCacheDistinctRecipes(t *testing.T) {
+	cache := &testCache{data: map[VectorKey][]float32{}}
+	backends := []*orderedMediaBackend{{counts: map[byte]int{}, value: 1}, {counts: map[byte]int{}, value: 2}}
+	for i, revision := range []string{"recipe", " recipe "} {
+		h, err := ProxyForIndependentInputs(backends[i], ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, func(string) string { return revision })
+		require.NoError(t, err)
+		_, vectors, err := proxyMediaRequest(t.Context(), h, "", 42, 42)
+		require.NoError(t, err)
+		require.Equal(t, [][]float32{{float32(i + 1), 1}, {float32(i + 1), 1}}, vectors)
+		require.Equal(t, 1, backends[i].counts[42])
+	}
+}
+
+func TestIndependentProxyMixedReorderedFlightsActuallyOverlap(t *testing.T) {
+	cache := &gatedLookupCache{testCache: &testCache{data: map[VectorKey][]float32{}}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(cache.release) }) })
+	backend := &orderedMediaBackend{counts: map[byte]int{}}
+	c := &proxyCoordinator{cache: cache, backend: backend, flights: map[VectorKey]*proxyFlight{}}
+	inputs := []embedclient.Input{{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte{11}}, {Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte{22}}}
+	keys, _ := independentKeys("scope", "space", inputs, func(string) string { return "r1" })
+	done := make(chan error, 20)
+	for i := range 20 {
+		go func(i int) {
+			order := []int{0, 1, 0}
+			if i%2 != 0 {
+				order = []int{1, 0, 1}
+			}
+			in := []embedclient.Input{inputs[order[0]], inputs[order[1]], inputs[order[2]]}
+			ks := []VectorKey{keys[order[0]], keys[order[1]], keys[order[2]]}
+			got, err := c.encode(t.Context(), 2, in, ks)
+			if err == nil {
+				if len(got) != 3 {
+					err = fmt.Errorf("bad count %v", got)
+				} else {
+					for j, v := range got {
+						if len(v) != 2 || v[0] != float32(in[j].Data[0]) || v[1] != 1 {
+							err = fmt.Errorf("bad order %v", got)
+							break
+						}
+					}
+				}
+			}
+			done <- err
+		}(i)
+	}
+	select {
+	case <-cache.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("lookup did not start")
+	}
+	waitForWaiters(t, c, keys[0], 20)
+	waitForWaiters(t, c, keys[1], 20)
+	release.Do(func() { close(cache.release) })
+	for range 20 {
+		require.NoError(t, awaitProxyResult(t, done))
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	require.Equal(t, map[byte]int{11: 1, 22: 1}, backend.counts)
 }
