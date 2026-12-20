@@ -80,11 +80,6 @@ func ProxyForIndependentInputs(backend embedclient.Backend, opts ProxyOptions, m
 	return proxy(backend, opts, true, mediaRevision)
 }
 
-type independentProxyHandler struct {
-	http.Handler
-	coordinator *proxyCoordinator
-}
-
 func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, mediaRevision func(string) string) (http.Handler, error) {
 	if backend == nil {
 		return nil, errors.New("embed proxy: nil backend")
@@ -172,9 +167,6 @@ func proxy(backend embedclient.Backend, opts ProxyOptions, independent bool, med
 		}
 		serveKitProxy(w, r, backend, maxBody, policy, encode)
 	})
-	if coordinator != nil {
-		return &independentProxyHandler{handler, coordinator}, nil
-	}
 	return handler, nil
 }
 

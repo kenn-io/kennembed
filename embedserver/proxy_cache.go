@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,13 +31,11 @@ type proxyFlight struct {
 	finished bool
 }
 type proxyJob struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	keys     []VectorKey
-	inputs   []embedclient.Input
-	flights  []*proxyFlight
-	writing  bool
-	detached bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	keys    []VectorKey
+	inputs  []embedclient.Input
+	flights []*proxyFlight
 }
 
 func independentKeys(scope, space string, inputs []embedclient.Input, revision func(string) string) ([]VectorKey, bool) {
@@ -114,16 +113,8 @@ func (c *proxyCoordinator) encodeOnce(ctx context.Context, dims int, inputs []em
 					break
 				}
 			}
-			if !active && !j.detached {
-				j.detached = true
+			if !active {
 				j.cancel()
-				if !j.writing {
-					for i, f := range j.flights {
-						if !f.finished && c.flights[j.keys[i]] == f {
-							delete(c.flights, j.keys[i])
-						}
-					}
-				}
 			}
 		}
 		c.mu.Unlock()
@@ -154,8 +145,18 @@ func (c *proxyCoordinator) publish(j *proxyJob, i int, v []float32, err error) {
 	close(f.done)
 }
 func (c *proxyCoordinator) run(j *proxyJob, dims int) {
-	defer j.cancel()
+	defer func() {
+		j.cancel()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i := range j.flights {
+			c.publish(j, i, nil, errRetryFlight)
+		}
+	}()
 	values, err := c.cache.Lookup(j.ctx, j.keys)
+	if j.ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		err = errCacheLookup
 	} else if len(values) != len(j.keys) {
@@ -163,57 +164,130 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 	}
 	if err != nil {
 		c.mu.Lock()
-		defer c.mu.Unlock()
-		if j.detached {
-			err = errRetryFlight
+		if j.ctx.Err() != nil {
+			c.mu.Unlock()
+			return
 		}
 		for i := range j.flights {
 			c.publish(j, i, nil, err)
 		}
+		c.mu.Unlock()
+		return
+	}
+	var misses []int
+	c.mu.Lock()
+	if j.ctx.Err() != nil {
+		c.mu.Unlock()
 		return
 	}
 	for i, v := range values {
-		c.mu.Lock()
-		if j.detached {
-			for k := range j.flights {
-				c.publish(j, k, nil, errRetryFlight)
+		if v == nil {
+			misses = append(misses, i)
+			continue
+		}
+		if validVector(v, dims) {
+			c.publish(j, i, v, nil)
+		} else {
+			c.publish(j, i, nil, errInvalidCache)
+		}
+	}
+	c.mu.Unlock()
+	if len(misses) == 0 || j.ctx.Err() != nil {
+		return
+	}
+	inputs := make([]embedclient.Input, len(misses))
+	for k, i := range misses {
+		inputs[k] = j.inputs[i]
+	}
+	vectors, encodeErr := c.backend.Encode(j.ctx, dims, inputs)
+	if j.ctx.Err() != nil {
+		return
+	}
+	if encodeErr != nil || len(vectors) != len(misses) {
+		if encodeErr == nil {
+			encodeErr = errInvalidEmbedding
+		}
+		api, isAPI := errors.AsType[*embedclient.APIError](encodeErr)
+		if len(misses) == 1 || (isAPI && (api.CredentialsRejected() || api.StatusCode == http.StatusTooManyRequests)) {
+			c.mu.Lock()
+			if j.ctx.Err() != nil {
+				c.mu.Unlock()
+				return
+			}
+			for _, i := range misses {
+				c.publish(j, i, nil, encodeErr)
 			}
 			c.mu.Unlock()
 			return
 		}
-		if v != nil {
-			if validVector(v, dims) {
-				c.publish(j, i, v, nil)
-			} else {
-				c.publish(j, i, nil, errInvalidCache)
+		for _, i := range misses {
+			if j.ctx.Err() != nil {
+				return
 			}
-			c.mu.Unlock()
-			continue
-		}
-		c.mu.Unlock()
-		result, encodeErr := validatedEncode(j.ctx, c.backend.Encode, dims, []embedclient.Input{j.inputs[i]})
-		if encodeErr == nil {
 			c.mu.Lock()
-			if j.detached {
-				encodeErr = errRetryFlight
-			} else {
-				j.writing = true
-			}
+			needed := j.flights[i].waiters > 0
 			c.mu.Unlock()
-			if encodeErr == nil {
-				c.cache.Store(j.ctx, []VectorKey{j.keys[i]}, result)
+			if !needed {
+				continue
 			}
+			result, e := c.backend.Encode(j.ctx, dims, []embedclient.Input{j.inputs[i]})
+			if j.ctx.Err() != nil {
+				return
+			}
+			if e == nil && (len(result) != 1 || !validVector(result[0], dims)) {
+				e = errInvalidEmbedding
+			}
+			if e != nil {
+				c.mu.Lock()
+				if j.ctx.Err() != nil {
+					c.mu.Unlock()
+					return
+				}
+				c.publish(j, i, nil, e)
+				c.mu.Unlock()
+				continue
+			}
+			c.storeAndPublish(j, []int{i}, result)
 		}
-		c.mu.Lock()
-		j.writing = false
-		if j.detached {
-			encodeErr = errRetryFlight
-		}
-		if encodeErr != nil {
-			c.publish(j, i, nil, encodeErr)
-		} else {
-			c.publish(j, i, result[0], nil)
-		}
+		return
+	}
+	var good []int
+	var goodVectors [][]float32
+	c.mu.Lock()
+	if j.ctx.Err() != nil {
 		c.mu.Unlock()
+		return
+	}
+	for k, i := range misses {
+		if !validVector(vectors[k], dims) {
+			c.publish(j, i, nil, errInvalidEmbedding)
+		} else {
+			good = append(good, i)
+			goodVectors = append(goodVectors, vectors[k])
+		}
+	}
+	c.mu.Unlock()
+	c.storeAndPublish(j, good, goodVectors)
+}
+
+func (c *proxyCoordinator) storeAndPublish(j *proxyJob, indices []int, vectors [][]float32) {
+	if len(indices) == 0 || j.ctx.Err() != nil {
+		return
+	}
+	keys := make([]VectorKey, len(indices))
+	for k, i := range indices {
+		keys[k] = j.keys[i]
+	}
+	c.cache.Store(j.ctx, keys, vectors)
+	if j.ctx.Err() != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if j.ctx.Err() != nil {
+		return
+	}
+	for k, i := range indices {
+		c.publish(j, i, vectors[k], nil)
 	}
 }
