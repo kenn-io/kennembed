@@ -685,26 +685,3 @@ func TestIndependentProxyJoinedGoodCallerSurvivesMalformedBatchRow(t *testing.T)
 		require.Error(t, <-batch)
 	})
 }
-
-func TestIndependentProxyKeyIsolation(t *testing.T) {
-	base := embedclient.Input{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("synthetic")}
-	key := func(scope, space string, in embedclient.Input, revision string) VectorKey {
-		keys, ok := independentKeys(scope, space, []embedclient.Input{in}, func(string) string { return revision })
-		require.True(t, ok)
-		return keys[0]
-	}
-	original := key("scope", "model", base, "r")
-	variants := []VectorKey{key("other", "model", base, "r"), key("scope", "other", base, "r"), key("scope", "model", base, " r ")}
-	changed := base
-	changed.Role = embedconfig.RoleDocument
-	variants = append(variants, key("scope", "model", changed, "r"))
-	changed = base
-	changed.MediaType = "image/jpeg"
-	variants = append(variants, key("scope", "model", changed, "r"))
-	changed = base
-	changed.Data = []byte("different")
-	variants = append(variants, key("scope", "model", changed, "r"))
-	for _, v := range variants {
-		require.NotEqual(t, original, v)
-	}
-}

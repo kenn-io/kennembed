@@ -3,11 +3,7 @@ package embedserver
 import (
 	"context"
 	"errors"
-
 	"fmt"
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/embedclient"
-	"go.kenn.io/kit/embedconfig"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +11,10 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/embedconfig"
 )
 
 type outageReviewBackend struct {
@@ -39,7 +39,7 @@ func (b *outageReviewBackend) Encode(ctx context.Context, _ int, _ []embedclient
 	}
 	return nil, b.failure
 }
-func TestReviewOutageDoesNotAmplify(t *testing.T) {
+func TestIndependentProxyOutageDoesNotAmplify(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := &outageReviewBackend{started: make(chan struct{}), release: make(chan struct{}), failure: &embedclient.APIError{StatusCode: http.StatusServiceUnavailable}}
 		c := &proxyCoordinator{cache: &testCache{data: map[VectorKey][]float32{}}, backend: b, flights: map[VectorKey]*proxyFlight{}}
@@ -88,7 +88,7 @@ func (b *isolateReviewBackend) Encode(ctx context.Context, _ int, in []embedclie
 	}
 	return [][]float32{{float32(in[0].Data[0]), 1}}, nil
 }
-func TestReviewLateInputDoesNotWaitForOtherInput(t *testing.T) {
+func TestIndependentProxyLateInputDoesNotWaitForOtherInput(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := &isolateReviewBackend{started: make(chan struct{}), release: make(chan struct{})}
 		c := &proxyCoordinator{cache: &testCache{data: map[VectorKey][]float32{}}, backend: b, flights: map[VectorKey]*proxyFlight{}}
@@ -113,7 +113,7 @@ func TestReviewLateInputDoesNotWaitForOtherInput(t *testing.T) {
 	})
 }
 
-func TestReviewTransportAndCredentialsDoNotAmplify(t *testing.T) {
+func TestIndependentProxyTransportAndCredentialsDoNotAmplify(t *testing.T) {
 	for _, failure := range []error{&url.Error{Op: "Post", URL: "synthetic", Err: errors.New("transport")}, &embedclient.APIError{StatusCode: http.StatusUnauthorized}, &embedclient.APIError{StatusCode: http.StatusServiceUnavailable}} {
 		t.Run(fmt.Sprintf("%T-%v", failure, failure), func(t *testing.T) {
 			b := &outageReviewBackend{started: make(chan struct{}), release: make(chan struct{}), failure: failure}
@@ -186,4 +186,95 @@ func TestIndependentProxySingletonWrongCount(t *testing.T) {
 	_, err := c.encode(t.Context(), 2, inputs, keys)
 	require.ErrorIs(t, err, errInvalidEmbedding)
 	require.Equal(t, 1, b.calls)
+}
+
+type boundedRetryBackend struct {
+	mu                    sync.Mutex
+	started, active, peak int
+}
+
+func (b *boundedRetryBackend) Encode(ctx context.Context, _ int, inputs []embedclient.Input) ([][]float32, error) {
+	if len(inputs) > 1 {
+		return nil, errors.New("ambiguous input failure")
+	}
+	b.mu.Lock()
+	b.started++
+	b.active++
+	b.peak = max(b.peak, b.active)
+	b.mu.Unlock()
+	<-ctx.Done()
+	b.mu.Lock()
+	b.active--
+	b.mu.Unlock()
+	return nil, ctx.Err()
+}
+
+func TestIndependentProxyRetryConcurrencyAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &boundedRetryBackend{}
+		c := &proxyCoordinator{cache: &testCache{data: map[VectorKey][]float32{}}, backend: b, flights: map[VectorKey]*proxyFlight{}}
+		inputs := make([]embedclient.Input, 100)
+		for i := range inputs {
+			inputs[i] = embedclient.Input{Text: fmt.Sprintf("synthetic-%d", i)}
+		}
+		keys, _ := independentKeys("scope", "space", inputs, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { _, err := c.encode(ctx, 2, inputs, keys); done <- err }()
+		synctest.Wait()
+		b.mu.Lock()
+		require.Equal(t, 8, b.started)
+		require.Equal(t, 8, b.peak)
+		b.mu.Unlock()
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		synctest.Wait()
+		b.mu.Lock()
+		require.Equal(t, 0, b.active)
+		require.Equal(t, 8, b.started)
+		b.mu.Unlock()
+		c.mu.Lock()
+		require.Empty(t, c.flights)
+		c.mu.Unlock()
+	})
+}
+
+func TestIndependentProxyHTTPKeyIsolation(t *testing.T) {
+	cache := &testCache{data: map[VectorKey][]float32{}}
+	backend := &gatedIndependentBackend{}
+	handler := func(model, revision string) http.Handler {
+		desc := proxyDescriptor()
+		desc.Model.Name = model
+		h, err := ProxyForIndependentInputs(backend, ProxyOptions{Descriptor: desc, Cache: cache, AllowDocuments: true, Authorize: func(r *http.Request) (Principal, error) {
+			return Principal{CacheScope: r.Header.Get("Authorization")}, nil
+		}}, func(string) string { return revision })
+		require.NoError(t, err)
+		return h
+	}
+	base := handler("example", "r")
+	otherModel := handler("other", "r")
+	otherRecipe := handler("example", " r ")
+	cases := []struct {
+		h                               http.Handler
+		scope, model, role, media, data string
+	}{
+		{base, "scope", "example", "query", "image/png", "AQ=="},
+		{base, "other", "example", "query", "image/png", "AQ=="},
+		{otherModel, "scope", "other", "query", "image/png", "AQ=="},
+		{otherRecipe, "scope", "example", "query", "image/png", "AQ=="},
+		{base, "scope", "example", "document", "image/png", "AQ=="},
+		{base, "scope", "example", "query", "image/jpeg", "AQ=="},
+		{base, "scope", "example", "query", "image/png", "Ag=="},
+	}
+	for i, tc := range cases {
+		for range 2 {
+			body := fmt.Sprintf(`{"model":%q,"inputs":[{"role":%q,"media_type":%q,"data":%q}]}`, tc.model, tc.role, tc.media, tc.data)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/embed", strings.NewReader(body))
+			req.Header.Set("Authorization", tc.scope)
+			w := httptest.NewRecorder()
+			tc.h.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Equal(t, i+1, backend.calls)
+		}
+	}
 }
