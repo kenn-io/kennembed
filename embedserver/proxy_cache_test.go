@@ -3,17 +3,18 @@ package embedserver
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedclient"
@@ -22,11 +23,13 @@ import (
 )
 
 type gatedIndependentBackend struct {
-	mu      sync.Mutex
-	calls   int
-	seen    []embedclient.Input
-	started chan struct{}
-	release chan struct{}
+	mu       sync.Mutex
+	calls    int
+	seen     []embedclient.Input
+	started  chan struct{}
+	release  chan struct{}
+	canceled chan struct{}
+	distinct bool
 }
 
 func TestIndependentProxyUncertifiedMediaPreservesUnsupportedError(t *testing.T) {
@@ -53,12 +56,18 @@ func (b *gatedIndependentBackend) Encode(ctx context.Context, _ int, inputs []em
 		select {
 		case <-b.release:
 		case <-ctx.Done():
+			if b.canceled != nil {
+				close(b.canceled)
+			}
 			return nil, ctx.Err()
 		}
 	}
 	out := make([][]float32, len(inputs))
 	for i := range out {
 		out[i] = []float32{1, 2}
+		if b.distinct && inputs[i].MediaType != "" {
+			out[i] = []float32{3, 4}
+		}
 	}
 	return out, nil
 }
@@ -82,25 +91,21 @@ func TestIndependentProxyWarmTextAndAdmission(t *testing.T) {
 	require.Equal(t, 1, b.calls)
 }
 func TestIndependentProxyKeysAndLastWaiterCancellation(t *testing.T) {
-	text := embedclient.Input{Role: embedconfig.RoleQuery, Text: "sample"}
 	media := embedclient.Input{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("sample")}
-	keys, ok := independentKeys("scope", "space", []embedclient.Input{text, media}, func(string) string { return "r1" })
-	require.True(t, ok)
-	require.NotEqual(t, keys[0], keys[1])
-	require.Equal(t, keys[0].SHA256, keys[1].SHA256)
-	_, ok = independentKeys("scope", "space", []embedclient.Input{text, media}, nil)
-	require.False(t, ok)
-	b := &gatedIndependentBackend{started: make(chan struct{}, 1), release: make(chan struct{})}
+	keys, _ := independentKeys("scope", "space", []embedclient.Input{media}, func(string) string { return "r1" })
+	b := &gatedIndependentBackend{started: make(chan struct{}, 1), release: make(chan struct{}), canceled: make(chan struct{})}
 	c := &proxyCoordinator{cache: &testCache{data: map[VectorKey][]float32{}}, backend: b, flights: map[VectorKey]*proxyFlight{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { _, err := c.encode(ctx, 2, []embedclient.Input{media}, keys[1:]); done <- err }()
+	go func() { _, err := c.encode(ctx, 2, []embedclient.Input{media}, keys); done <- err }()
 	<-b.started
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
+	<-b.canceled
 	close(b.release)
-	_, err := c.encode(t.Context(), 2, []embedclient.Input{media}, keys[1:])
+	_, err := c.encode(t.Context(), 2, []embedclient.Input{media}, keys)
 	require.NoError(t, err)
+	require.Equal(t, 2, b.calls)
 }
 
 type delayedStoreCache struct {
@@ -140,7 +145,7 @@ func TestIndependentProxyRetryWaitsForDelayedStoreAndRechecksCache(t *testing.T)
 }
 func TestIndependentProxyUncertifiedMixedBatchWarmsTextLookup(t *testing.T) {
 	cache := &testCache{data: map[VectorKey][]float32{}}
-	b := &gatedIndependentBackend{}
+	b := &gatedIndependentBackend{distinct: true}
 	h, err := ProxyForIndependentInputs(b, ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, nil)
 	require.NoError(t, err)
 	body := `{"model":"example","inputs":[{"role":"query","text":"synthetic"},{"role":"query","media_type":"image/png","data":"c3ludGhldGlj"}]}`
@@ -241,11 +246,7 @@ func TestIndependentProxyMixedHitsDuplicatesAndCallerValueIsolation(t *testing.T
 	require.Equal(t, [][]float32{{3, 1}, {42, 1}, {3, 1}}, got)
 	require.Equal(t, 1, b.calls)
 	require.Equal(t, 1, b.inputs)
-	in[0].Text = "prefix one"
-	changed, _ := independentKeys("scope", "space", in[:1], nil)
-	_, err = c.encode(ctx, 2, in[:1], changed)
-	require.NoError(t, err)
-	require.Equal(t, 2, b.calls)
+
 }
 
 type failingIndependentBackend struct{ calls int }
@@ -257,6 +258,8 @@ func (b *failingIndependentBackend) Encode(_ context.Context, _ int, in []embedc
 		return nil, errors.New("synthetic backend failure")
 	case 2:
 		return [][]float32{{0, 0}}, nil
+	case 3:
+		return nil, nil
 	default:
 		return [][]float32{{1, 2}}, nil
 	}
@@ -269,6 +272,8 @@ func TestIndependentProxyBackendFailureInvalidVectorsAndRetry(t *testing.T) {
 	keys, _ := independentKeys("scope", "space", in, nil)
 	_, err := c.encode(t.Context(), 2, in, keys)
 	require.Error(t, err)
+	_, err = c.encode(t.Context(), 2, in, keys)
+	require.ErrorIs(t, err, errInvalidEmbedding)
 	_, err = c.encode(t.Context(), 2, in, keys)
 	require.ErrorIs(t, err, errInvalidEmbedding)
 	cache.mu.Lock()
@@ -288,6 +293,17 @@ func TestIndependentProxyRevisionBytesStayDistinct(t *testing.T) {
 	require.NotEqual(t, a, b)
 	_, ok = independentKeys("scope", "space", input, func(string) string { return "  " })
 	require.False(t, ok)
+	text := embedclient.Input{Role: embedconfig.RoleQuery, Text: "sample"}
+	media := embedclient.Input{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("sample")}
+	keys, ok := independentKeys("scope", "space", []embedclient.Input{text, media}, func(string) string { return "r1" })
+	require.True(t, ok)
+	require.NotEqual(t, keys[0], keys[1])
+	for _, key := range keys {
+		require.Equal(t, "af2bdbe1aa9b6ec1e2ade1d694f41fc71a831d0268e9891562113d8a62add1bf", hex.EncodeToString(key.SHA256[:]))
+	}
+	_, ok = independentKeys("scope", "space", []embedclient.Input{text, media}, nil)
+	require.False(t, ok)
+
 }
 
 type selectiveIndependentBackend struct{}
@@ -301,28 +317,6 @@ func (selectiveIndependentBackend) Encode(_ context.Context, _ int, in []embedcl
 		out[i] = []float32{1, 2}
 	}
 	return out, nil
-}
-
-func TestIndependentProxyFailureIsolation(t *testing.T) {
-	input := []embedclient.Input{{Role: embedconfig.RoleQuery, Text: "synthetic"}, {Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("invalid synthetic")}}
-	keys, _ := independentKeys("scope", "space", input, func(string) string { return "r1" })
-	for _, badCache := range []bool{false, true} {
-		cache := &testCache{data: map[VectorKey][]float32{}}
-		if badCache {
-			cache.data[keys[0]] = []float32{1, 2}
-			cache.data[keys[1]] = []float32{0, 0}
-		}
-		c := &proxyCoordinator{cache: cache, backend: selectiveIndependentBackend{}, flights: map[VectorKey]*proxyFlight{}}
-		_, err := c.encode(t.Context(), 2, input, keys)
-		if badCache {
-			require.ErrorIs(t, err, errInvalidCache)
-		} else {
-			require.ErrorIs(t, err, embedmodel.ErrUnsupportedContent)
-		}
-		got, err := c.encode(t.Context(), 2, input[:1], keys[:1])
-		require.NoError(t, err)
-		require.Equal(t, [][]float32{{1, 2}}, got)
-	}
 }
 
 func TestIndependentProxyCacheErrorOrigin(t *testing.T) {
@@ -353,58 +347,94 @@ func (c *gatedLookupCache) Lookup(ctx context.Context, keys []VectorKey) ([][]fl
 	return c.testCache.Lookup(ctx, keys)
 }
 
-func awaitProxyResult(t *testing.T, ch <-chan error) error {
-	t.Helper()
-	select {
-	case err := <-ch:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatal("request did not finish")
-		return nil
-	}
+type isolationBackend struct {
+	mu        sync.Mutex
+	calls     [][]embedclient.Input
+	malformed bool
 }
 
+func (b *isolationBackend) Encode(_ context.Context, _ int, in []embedclient.Input) ([][]float32, error) {
+	b.mu.Lock()
+	b.calls = append(b.calls, append([]embedclient.Input(nil), in...))
+	b.mu.Unlock()
+	if !b.malformed {
+		for _, x := range in {
+			if x.MediaType != "" {
+				return nil, embedmodel.ErrUnsupportedContent
+			}
+		}
+	}
+	out := make([][]float32, len(in))
+	for i, x := range in {
+		out[i] = []float32{1, 2}
+		if b.malformed && x.MediaType != "" {
+			out[i] = []float32{0, 0}
+		}
+	}
+	return out, nil
+}
 func TestIndependentProxyJoinedFailureIsolationAndCancellation(t *testing.T) {
 	inputs := []embedclient.Input{{Role: embedconfig.RoleQuery, Text: "synthetic"}, {Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte("corrupt")}}
 	keys, _ := independentKeys("scope", "space", inputs, func(string) string { return "r1" })
-	for _, corruptCache := range []bool{false, true} {
-		t.Run(fmt.Sprint("cache=", corruptCache), func(t *testing.T) {
+	for _, mode := range []string{"unsupported", "cache", "malformed"} {
+		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				backing := &testCache{data: map[VectorKey][]float32{}}
-				if corruptCache {
-					backing.data[keys[0]] = []float32{1, 2}
+				if mode == "cache" {
+					backing.data[keys[0]] = []float32{9, 8}
 					backing.data[keys[1]] = []float32{0, 0}
 				}
 				cache := &gatedLookupCache{testCache: backing, started: make(chan struct{}, 1), release: make(chan struct{})}
-				var release sync.Once
-				t.Cleanup(func() { release.Do(func() { close(cache.release) }) })
-				c := &proxyCoordinator{cache: cache, backend: selectiveIndependentBackend{}, flights: map[VectorKey]*proxyFlight{}}
-				batch, single, canceled := make(chan error, 1), make(chan error, 1), make(chan error, 1)
-				go func() { _, err := c.encode(t.Context(), 2, inputs, keys); batch <- err }()
-				select {
-				case <-cache.started:
-				case <-time.After(5 * time.Second):
-					t.Fatal("lookup did not start")
+				backend := &isolationBackend{malformed: mode == "malformed"}
+				c := &proxyCoordinator{cache: cache, backend: backend, flights: map[VectorKey]*proxyFlight{}}
+				batch, canceled := make(chan error, 1), make(chan error, 1)
+				type result struct {
+					v   [][]float32
+					err error
 				}
-				go func() {
-					v, err := c.encode(t.Context(), 2, inputs[:1], keys[:1])
-					if err == nil && (len(v) != 1 || len(v[0]) != 2 || v[0][0] != 1) {
-						err = fmt.Errorf("unexpected vector %v", v)
-					}
-					single <- err
-				}()
+				single := make(chan result, 1)
+				go func() { _, err := c.encode(t.Context(), 2, inputs, keys); batch <- err }()
+				<-cache.started
+				go func() { v, err := c.encode(t.Context(), 2, inputs[:1], keys[:1]); single <- result{v, err} }()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				go func() { _, err := c.encode(ctx, 2, inputs[:1], keys[:1]); canceled <- err }()
 				synctest.Wait()
 				cancel()
-				require.ErrorIs(t, awaitProxyResult(t, canceled), context.Canceled)
-				release.Do(func() { close(cache.release) })
-				require.NoError(t, awaitProxyResult(t, single))
-				if corruptCache {
-					require.ErrorIs(t, awaitProxyResult(t, batch), errInvalidCache)
-				} else {
-					require.ErrorIs(t, awaitProxyResult(t, batch), embedmodel.ErrUnsupportedContent)
+				require.ErrorIs(t, <-canceled, context.Canceled)
+				close(cache.release)
+				got := <-single
+				require.NoError(t, got.err)
+				want := [][]float32{{1, 2}}
+				if mode == "cache" {
+					want = [][]float32{{9, 8}}
+				}
+				require.Equal(t, want, got.v)
+				err := <-batch
+				switch mode {
+				case "cache":
+					require.ErrorIs(t, err, errInvalidCache)
+				case "unsupported":
+					require.ErrorIs(t, err, embedmodel.ErrUnsupportedContent)
+				case "malformed":
+					require.ErrorIs(t, err, errInvalidEmbedding)
+				}
+				synctest.Wait()
+				require.Equal(t, 1, backing.calls)
+				backend.mu.Lock()
+				defer backend.mu.Unlock()
+				switch mode {
+				case "cache":
+					require.Empty(t, backend.calls)
+				case "unsupported":
+					require.Len(t, backend.calls, 3)
+					require.Len(t, backend.calls[0], 2)
+					require.Len(t, backend.calls[1], 1)
+					require.Len(t, backend.calls[2], 1)
+					require.ElementsMatch(t, inputs, []embedclient.Input{backend.calls[1][0], backend.calls[2][0]})
+				case "malformed":
+					require.Len(t, backend.calls, 1)
+					require.Len(t, backend.calls[0], 2)
 				}
 			})
 		})
@@ -414,6 +444,7 @@ func TestIndependentProxyJoinedFailureIsolationAndCancellation(t *testing.T) {
 type orderedMediaBackend struct {
 	mu      sync.Mutex
 	counts  map[byte]int
+	texts   []string
 	started chan struct{}
 	release chan struct{}
 	value   float32
@@ -422,9 +453,15 @@ type orderedMediaBackend struct {
 func (b *orderedMediaBackend) Encode(ctx context.Context, _ int, inputs []embedclient.Input) ([][]float32, error) {
 	out := make([][]float32, len(inputs))
 	for i, in := range inputs {
-		b.mu.Lock()
-		b.counts[in.Data[0]]++
-		b.mu.Unlock()
+		if in.MediaType == "" {
+			b.mu.Lock()
+			b.texts = append(b.texts, in.Text)
+			b.mu.Unlock()
+		} else {
+			b.mu.Lock()
+			b.counts[in.Data[0]]++
+			b.mu.Unlock()
+		}
 		if b.started != nil {
 			select {
 			case b.started <- struct{}{}:
@@ -438,7 +475,10 @@ func (b *orderedMediaBackend) Encode(ctx context.Context, _ int, inputs []embedc
 				return nil, ctx.Err()
 			}
 		}
-		v := float32(in.Data[0])
+		v := float32(len(in.Text))
+		if in.MediaType != "" {
+			v = float32(in.Data[0])
+		}
 		if b.value != 0 {
 			v = b.value
 		}
@@ -520,7 +560,7 @@ func TestIndependentProxySixClientsMixedOrderedOverlap(t *testing.T) {
 		synctest.Wait()
 		release.Do(func() { close(backend.release) })
 		for range 20 {
-			require.NoError(t, awaitProxyResult(t, results))
+			require.NoError(t, <-results)
 		}
 		for i, l := range limiters {
 			l.mu.Lock()
@@ -536,22 +576,53 @@ func TestIndependentProxySixClientsMixedOrderedOverlap(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, [][]float32{{22, 1}, {11, 1}}, vectors)
 		backend.mu.Lock()
-		defer backend.mu.Unlock()
 		require.Equal(t, map[byte]int{11: 1, 22: 1}, backend.counts)
+		backend.mu.Unlock()
+		body := `{"model":"example","inputs":[{"role":"query","text":"# Synthetic Markdown\ntext"}]}`
+		request := func(token, body string) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/embed", strings.NewReader(body))
+			req.Header.Set("Authorization", token)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			require.Equal(t, 200, w.Code, w.Body.String())
+		}
+		backend.release = make(chan struct{})
+		statuses := make(chan int, 6)
+		for i := range 6 {
+			go func(i int) {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/embed", strings.NewReader(body))
+				req.Header.Set("Authorization", fmt.Sprint(i))
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				statuses <- w.Code
+			}(i)
+		}
+		synctest.Wait()
+		close(backend.release)
+		for range 6 {
+			require.Equal(t, http.StatusOK, <-statuses)
+		}
+		for i, l := range limiters {
+			l.mu.Lock()
+			got := l.count
+			l.mu.Unlock()
+			expected := 4
+			if i < 2 {
+				expected = 5
+			}
+			if i == 0 {
+				expected++
+			}
+			require.Equal(t, expected, got)
+		}
+		backend.mu.Lock()
+		require.Equal(t, []string{"# Synthetic Markdown\ntext"}, backend.texts)
+		backend.mu.Unlock()
+		request("0", strings.Replace(body, "# Synthetic", "prefix: # Synthetic", 1))
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		require.Equal(t, []string{"# Synthetic Markdown\ntext", "prefix: # Synthetic Markdown\ntext"}, backend.texts)
 	})
-}
-
-func TestIndependentProxySharedCacheDistinctRecipes(t *testing.T) {
-	cache := &testCache{data: map[VectorKey][]float32{}}
-	backends := []*orderedMediaBackend{{counts: map[byte]int{}, value: 1}, {counts: map[byte]int{}, value: 2}}
-	for i, revision := range []string{"recipe", " recipe "} {
-		h, err := ProxyForIndependentInputs(backends[i], ProxyOptions{Descriptor: proxyDescriptor(), Cache: cache, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, func(string) string { return revision })
-		require.NoError(t, err)
-		_, vectors, err := proxyMediaRequest(t.Context(), h, "", 42, 42)
-		require.NoError(t, err)
-		require.Equal(t, [][]float32{{float32(i + 1), 1}, {float32(i + 1), 1}}, vectors)
-		require.Equal(t, 1, backends[i].counts[42])
-	}
 }
 
 func TestIndependentProxyWarmHitDoesNotWaitForColdBatch(t *testing.T) {
@@ -623,14 +694,18 @@ func (b *batchRegressionBackend) Encode(_ context.Context, _ int, inputs []embed
 	return out, nil
 }
 func TestIndependentProxyBatchedMissesAndAmbiguousRetry(t *testing.T) {
-	for _, mode := range []string{"success", "short", "throttle", "transport", "dimensions", "endpoint"} {
+	for _, mode := range []string{"success", "short", "throttle"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				backend := &batchRegressionBackend{mode: mode}
 				h, err := ProxyForIndependentInputs(backend, ProxyOptions{Descriptor: proxyDescriptor(), Cache: &testCache{data: map[VectorKey][]float32{}}, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, func(string) string { return "r1" })
 				require.NoError(t, err)
-				status, vectors, err := proxyMediaRequest(t.Context(), h, "", 1, 2, 3, 4, 5, 6, 7, 8)
-				if mode == "throttle" || mode == "transport" || mode == "dimensions" || mode == "endpoint" {
+				input := []byte{1, 2}
+				if mode == "success" {
+					input = []byte{1, 2, 3, 4, 5, 6, 7, 8}
+				}
+				status, vectors, err := proxyMediaRequest(t.Context(), h, "", input...)
+				if mode == "throttle" {
 					require.Error(t, err)
 					if mode == "throttle" {
 						require.Equal(t, http.StatusTooManyRequests, status)
@@ -643,13 +718,13 @@ func TestIndependentProxyBatchedMissesAndAmbiguousRetry(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				require.Len(t, vectors, 8)
+				require.Len(t, vectors, len(input))
 				for i, v := range vectors {
 					require.Equal(t, float32(i+1), v[0])
 				}
-				require.Len(t, backend.calls[0], 8)
+				require.Len(t, backend.calls[0], len(input))
 				if mode == "short" {
-					require.Len(t, backend.calls, 9)
+					require.Len(t, backend.calls, 3)
 				} else {
 					require.Len(t, backend.calls, 1)
 				}
@@ -658,79 +733,32 @@ func TestIndependentProxyBatchedMissesAndAmbiguousRetry(t *testing.T) {
 	}
 }
 
-type malformedRowsBackend struct{ started, release chan struct{} }
-
-func (b *malformedRowsBackend) Encode(ctx context.Context, _ int, inputs []embedclient.Input) ([][]float32, error) {
-	select {
-	case b.started <- struct{}{}:
-	default:
-	}
-	select {
-	case <-b.release:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	out := make([][]float32, len(inputs))
-	for i, input := range inputs {
-		if input.Data[0] == 2 {
-			out[i] = []float32{0, 0}
-		} else {
-			out[i] = []float32{float32(input.Data[0]), 1}
-		}
-	}
-	return out, nil
-}
-func TestIndependentProxyJoinedGoodCallerSurvivesMalformedBatchRow(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		b := &malformedRowsBackend{started: make(chan struct{}, 1), release: make(chan struct{})}
-		h, err := ProxyForIndependentInputs(b, ProxyOptions{Descriptor: proxyDescriptor(), Cache: &testCache{data: map[VectorKey][]float32{}}, Authorize: func(*http.Request) (Principal, error) { return Principal{CacheScope: "scope"}, nil }}, func(string) string { return "r" })
-		require.NoError(t, err)
-		batch, good := make(chan error, 1), make(chan error, 1)
-		go func() { _, _, e := proxyMediaRequest(t.Context(), h, "", 1, 2); batch <- e }()
-		<-b.started
-		go func() {
-			_, v, e := proxyMediaRequest(t.Context(), h, "", 1)
-			if e == nil && (len(v) != 1 || v[0][0] != 1) {
-				e = fmt.Errorf("bad vector: %v", v)
-			}
-			good <- e
-		}()
-		synctest.Wait()
-		close(b.release)
-		require.NoError(t, <-good)
-		require.Error(t, <-batch)
-	})
-}
-
 func TestIndependentProxyJoinedSharedFailures(t *testing.T) {
-	for _, mode := range []string{"transport", "dimensions", "endpoint"} {
-		t.Run(mode, func(t *testing.T) {
+	failures := []error{&url.Error{Op: "Post", URL: "synthetic", Err: errors.New("transport")}, &embedclient.TransportError{Err: io.ErrUnexpectedEOF}, embedclient.ErrInvalidDimensions, &embedclient.APIError{StatusCode: http.StatusNotFound}, &embedclient.APIError{StatusCode: http.StatusUnauthorized}, &embedclient.APIError{StatusCode: http.StatusServiceUnavailable}, &embedclient.APIError{StatusCode: http.StatusTooManyRequests}}
+	for _, failure := range failures {
+		t.Run(fmt.Sprint(failure), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				backend := &outageReviewBackend{started: make(chan struct{}), release: make(chan struct{}), failure: failure}
 				backing := &testCache{data: map[VectorKey][]float32{}}
-				cache := &gatedLookupCache{testCache: backing, started: make(chan struct{}, 1), release: make(chan struct{})}
-				backend := &batchRegressionBackend{mode: mode}
-				c := &proxyCoordinator{cache: cache, backend: backend, flights: map[VectorKey]*proxyFlight{}}
-				var inputs []embedclient.Input
-				for i := byte(1); i <= 8; i++ {
-					inputs = append(inputs, embedclient.Input{Role: embedconfig.RoleQuery, MediaType: "image/png", Data: []byte{i}})
-				}
-				keys, _ := independentKeys("scope", "space", inputs, func(string) string { return "r" })
-				done := make(chan error, 9)
+				c := &proxyCoordinator{cache: backing, backend: backend, flights: map[VectorKey]*proxyFlight{}}
+				inputs := []embedclient.Input{{Role: embedconfig.RoleQuery, Text: "one"}, {Role: embedconfig.RoleQuery, Text: "two"}}
+				keys, _ := independentKeys("scope", "space", inputs, nil)
+				done := make(chan error, 3)
 				go func() { _, err := c.encode(t.Context(), 2, inputs, keys); done <- err }()
-				<-cache.started
+				<-backend.started
 				for i := range inputs {
-					go func() { _, err := c.encode(t.Context(), 2, inputs[i:i+1], keys[i:i+1]); done <- err }()
+					go func(i int) { _, err := c.encode(t.Context(), 2, inputs[i:i+1], keys[i:i+1]); done <- err }(i)
 				}
 				synctest.Wait()
-				close(cache.release)
-				for range 9 {
-					require.Error(t, <-done)
+				close(backend.release)
+				for range 3 {
+					require.ErrorIs(t, <-done, failure)
 				}
 				synctest.Wait()
 				backend.mu.Lock()
-				count := len(backend.calls)
+				require.Equal(t, 1, backend.calls)
 				backend.mu.Unlock()
-				require.Equal(t, 1, count)
+				require.Equal(t, 1, backing.calls)
 				require.Empty(t, backing.data)
 			})
 		})
