@@ -587,6 +587,7 @@ func TestIndependentProxyWarmHitDoesNotWaitForColdBatch(t *testing.T) {
 }
 
 type batchRegressionBackend struct {
+	mu    sync.Mutex
 	calls [][]byte
 	mode  string
 }
@@ -596,7 +597,9 @@ func (b *batchRegressionBackend) Encode(_ context.Context, _ int, inputs []embed
 	for _, input := range inputs {
 		call = append(call, input.Data[0])
 	}
+	b.mu.Lock()
 	b.calls = append(b.calls, call)
+	b.mu.Unlock()
 	if b.mode == "short" && len(inputs) > 1 {
 		return [][]float32{{1, 1}}, nil
 	}

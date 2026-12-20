@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -208,7 +210,9 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 			encodeErr = errInvalidEmbedding
 		}
 		api, isAPI := errors.AsType[*embedclient.APIError](encodeErr)
-		if len(misses) == 1 || (isAPI && (api.CredentialsRejected() || api.StatusCode == http.StatusTooManyRequests)) {
+		var netErr net.Error
+		var urlErr *url.Error
+		if len(misses) == 1 || errors.As(encodeErr, &netErr) || errors.As(encodeErr, &urlErr) || (isAPI && (api.CredentialsRejected() || api.Retryable() || api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= 500)) {
 			c.mu.Lock()
 			if j.ctx.Err() != nil {
 				c.mu.Unlock()
@@ -220,7 +224,7 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 			c.mu.Unlock()
 			return
 		}
-		for _, i := range misses {
+		retry := func(i int) {
 			if j.ctx.Err() != nil {
 				return
 			}
@@ -228,7 +232,7 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 			needed := j.flights[i].waiters > 0
 			c.mu.Unlock()
 			if !needed {
-				continue
+				return
 			}
 			result, e := c.backend.Encode(j.ctx, dims, []embedclient.Input{j.inputs[i]})
 			if j.ctx.Err() != nil {
@@ -245,10 +249,32 @@ func (c *proxyCoordinator) run(j *proxyJob, dims int) {
 				}
 				c.publish(j, i, nil, e)
 				c.mu.Unlock()
-				continue
+				return
 			}
 			c.storeAndPublish(j, []int{i}, result)
 		}
+		// Limit both goroutines and simultaneous retries for large admitted batches.
+		work := make(chan int)
+		var wg sync.WaitGroup
+		for range min(8, len(misses)) {
+			wg.Go(func() {
+				for i := range work {
+					retry(i)
+				}
+			})
+		}
+		for _, i := range misses {
+			select {
+			case work <- i:
+			case <-j.ctx.Done():
+				break
+			}
+			if j.ctx.Err() != nil {
+				break
+			}
+		}
+		close(work)
+		wg.Wait()
 		return
 	}
 	var good []int
