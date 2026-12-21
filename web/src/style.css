@@ -53,17 +53,11 @@ fieldset {
   border: 0;
   min-width: 0;
 }
-p,
 small,
 .field,
 .stack label,
 .controls label {
   color: var(--text-secondary);
-}
-small,
-.field,
-.stack label,
-.controls label {
   font-size: var(--font-size-sm);
 }
 small {
@@ -71,16 +65,18 @@ small {
   font-weight: 400;
 }
 p {
+  color: var(--text-secondary);
   text-wrap: pretty;
 }
 .columns,
 .ranks {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-5);
 }
+.columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .ranks {
-  grid-template-columns: none;
   grid-auto-flow: column;
   grid-auto-columns: minmax(min(330px, 100%), 1fr);
   overflow: auto;
