@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { preferred, tally, type Vote } from "./src/blind";
+import { elapsed, preferred, tally, type Vote } from "./src/blind";
 import {
   type Need,
   apps,
@@ -10,7 +10,7 @@ import {
   suggest,
 } from "./src/choice";
 import { switchSteps } from "./src/switch";
-import { type Hour, slots } from "./src/usage";
+import { type Hour, residentTitle, slots } from "./src/usage";
 
 const need = (extra: Partial<Need> = {}): Need => ({
   app: "agentsview",
@@ -99,6 +99,15 @@ test("A blind test needs a lead of two", () => {
   expect(tally(votes(1, 1, null))).toEqual({ wins: [0, 2], ties: 1 });
 });
 
+test("Short index times never read as zero", () => {
+  expect([0.2, 33.4, 940, 1450].map(elapsed)).toEqual([
+    "1 millisecond",
+    "33 milliseconds",
+    "940 milliseconds",
+    "1.4 seconds",
+  ]);
+});
+
 test("Usage keeps idle days and counts vectors on the local day", () => {
   const now = new Date(2026, 11, 21, 15, 30);
   const hour = (day: number, at: number, Vectors: number) =>
@@ -111,4 +120,12 @@ test("Usage keeps idle days and counts vectors on the local day", () => {
     1, 0, 0, 0, 0, 2, 4,
   ]);
   expect(slots([hour(21, 15, 3)], 1, now).at(-1)?.vectors).toBe(3);
+});
+
+test("Loaded models show a name, not a file hash", () => {
+  expect(residentTitle("/m/granite-embedding-30m-english-f16.gguf")).toBe(
+    "Granite 30M",
+  );
+  expect(residentTitle("/blobs/sha256-2b0cf8")).toBe("Model from Ollama");
+  expect(residentTitle("C:\\m\\mine.gguf")).toBe("mine.gguf");
 });

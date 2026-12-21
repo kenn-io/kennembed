@@ -15,3 +15,10 @@ export function preferred(votes: Vote[]): 0 | 1 | null {
   if (Math.abs(wins[0] - wins[1]) < 2) return null;
   return wins[0] > wins[1] ? 0 : 1;
 }
+
+// Small samples can index in a few hundredths of a second.
+export function elapsed(ms: number): string {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)} seconds`;
+  const whole = Math.max(1, Math.round(ms));
+  return `${whole} millisecond${whole === 1 ? "" : "s"}`;
+}

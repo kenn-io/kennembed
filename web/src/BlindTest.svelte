@@ -16,7 +16,7 @@
     message,
     post,
   } from "./api";
-  import { type Vote, identical, preferred, tally } from "./blind";
+  import { type Vote, elapsed, identical, preferred, tally } from "./blind";
   import {
     type Model,
     type Need,
@@ -58,7 +58,8 @@
   let error = $state("");
   let abort: AbortController | undefined;
 
-  let contenders = $state<[Side, Side]>();
+  // Raw keeps each model identical to the one in the published list.
+  let contenders = $state.raw<[Side, Side]>();
   let documents = $state<Document[]>([]);
   let indexes = $state<Index[]>([]);
   let query = $state("");
@@ -335,8 +336,8 @@
   </p>
   {#if lead >= 1.5}
     <p class="lead">
-      {contenders[faster].model.title} was {Math.round(lead)} times faster on this
-      computer.
+      {contenders[faster].model.title} was about {Math.round(lead)} times faster on
+      this computer.
     </p>
   {/if}
   <div class="score">
@@ -347,7 +348,7 @@
           better in {result.wins[i]} of {votes.length}
         </span>
         <span>
-          Indexed the sample in {(indexes[i].IndexMS / 1000).toFixed(1)} seconds
+          Indexed the sample in {elapsed(indexes[i].IndexMS)}
         </span>
         <Button
           tone={favorite === i ? "info" : "neutral"}

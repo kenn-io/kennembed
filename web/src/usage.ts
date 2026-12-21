@@ -1,3 +1,5 @@
+import { identify } from "./choice";
+
 export type Use = {
   Requests: number;
   Failed: number;
@@ -55,4 +57,14 @@ export function slots(hours: Hour[], days: number, now: Date): Slot[] {
       for (const use of Object.values(hour.Clients)) slot.vectors += use.Vectors;
   }
   return slots;
+}
+
+// Loaded models are known by the file they came from. Ollama names its files
+// by hash, which tells a person nothing.
+export function residentTitle(path: string): string {
+  const file = path.split(/[\\/]/).pop()!;
+  return (
+    identify(path)?.title ??
+    (file.startsWith("sha256-") ? "Model from Ollama" : file)
+  );
 }

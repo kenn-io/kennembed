@@ -8,8 +8,8 @@
     Table,
   } from "@kenn-io/kit-ui";
   import { get, message } from "./api";
-  import { duration, identify, size } from "./choice";
-  import { type Activity, byClient, slots } from "./usage";
+  import { duration, size } from "./choice";
+  import { type Activity, byClient, residentTitle, slots } from "./usage";
 
   let activity = $state<Activity>();
   let error = $state("");
@@ -101,9 +101,7 @@
     <div>
       <dt>Loaded now</dt>
       {#each activity.Resident as model}
-        <dd>
-          {identify(model.Model)?.title ?? model.Model.split(/[\\/]/).pop()}
-        </dd>
+        <dd>{residentTitle(model.Model)}</dd>
         <dd class="was">{model.Device}</dd>
       {:else}<dd>None</dd>{/each}
     </div>
