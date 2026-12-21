@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/kenn-io/kennembed/embedserver"
+	"go.kenn.io/kennembed/embedserver"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/hometest"
 )

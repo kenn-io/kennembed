@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 type engine interface {
@@ -36,6 +37,7 @@ type batchRuntime interface {
 }
 
 type model struct {
+	gpuTime func(time.Duration)
 	runtime textRuntime
 	// batches shares one cross-request batching queue for this model when its
 	// runtime supports batching; nil for CPU or non-batching runtimes.
@@ -227,6 +229,10 @@ func (m *model) inferBatch(ctx context.Context, ids [][]int) ([][]float32, error
 	}
 	defer m.endOp()
 	if b, ok := m.runtime.(batchRuntime); ok {
+		if m.gpuTime != nil {
+			start := time.Now()
+			defer func() { m.gpuTime(time.Since(start)) }()
+		}
 		return b.inferBatch(ctx, ids)
 	}
 	if err := m.acquireSerial(ctx); err != nil {
