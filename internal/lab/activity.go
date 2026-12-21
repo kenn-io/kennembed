@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -56,8 +58,8 @@ type History struct {
 	mu      sync.Mutex
 	db      *sql.DB
 	hours   []Hour
-	dirty   map[int64]bool
-	gpuTime time.Duration
+	saved   int // Length of the persisted prefix. Only the last bucket can change.
+	gpuTime atomic.Int64
 	current Resources
 	warning string
 	process *process.Process
@@ -80,7 +82,7 @@ func Open(ctx context.Context, dir string) (*History, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	h := &History{metrics: newInstruments(otel.Meter(Scope)), db: db, dirty: map[int64]bool{}, done: make(chan struct{})}
+	h := &History{metrics: newInstruments(otel.Meter(Scope)), db: db, done: make(chan struct{})}
 	if err = h.restore(ctx); err != nil {
 		// A corrupt or unwritable history must not prevent inference.
 		db.Close()
@@ -88,6 +90,7 @@ func Open(ctx context.Context, dir string) (*History, error) {
 		h.hours = nil
 		h.warning = fmt.Sprintf("Activity is in memory only: %v", err)
 	}
+	h.saved = len(h.hours)
 	h.process, _ = process.NewProcessWithContext(ctx, int32(os.Getpid()))
 	h.current = h.sample(ctx)
 	// Serve closes the monitor after draining requests. A final flush must
@@ -131,7 +134,7 @@ func (h *History) bucket() *Hour {
 	if n == 0 || h.hours[n-1].Start != now {
 		h.hours = append(h.hours, Hour{Start: now, Clients: map[string]Usage{}})
 	}
-	h.dirty[now] = true
+	h.saved = min(h.saved, len(h.hours)-1)
 	return &h.hours[len(h.hours)-1]
 }
 
@@ -167,10 +170,11 @@ func (h *History) Record(ctx context.Context, app, model string, u Usage) {
 // GPUTime counts elapsed batch time once per native call, never once per
 // waiting request. Parallel batches can sum to more than wall time.
 func (h *History) GPUTime(d time.Duration) {
-	h.metrics.batch(d)
+	// A native batch can outlive every request it serves.
+	h.metrics.gpu.Add(context.Background(), d.Seconds())
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.gpuTime += d
+	h.gpuTime.Add(int64(d))
 	h.bucket().GPUTimeMS += float64(d) / 1e6
 }
 
@@ -212,14 +216,10 @@ func (h *History) sample(ctx context.Context) Resources {
 // contributes to these deltas as well as to the hourly history.
 func (h *History) Measure(ctx context.Context) func(*Result) {
 	before := h.sample(ctx)
-	h.mu.Lock()
-	gpu := h.gpuTime
-	h.mu.Unlock()
+	gpu := h.gpuTime.Load()
 	return func(r *Result) {
 		after := h.sample(ctx)
-		h.mu.Lock()
-		r.GPUTimeMS = float64(h.gpuTime-gpu) / 1e6
-		h.mu.Unlock()
+		r.GPUTimeMS = float64(h.gpuTime.Load()-gpu) / 1e6
 		r.CPUSeconds = max(0, after.CPUSeconds-before.CPUSeconds)
 		r.RSS = after.RSS
 		r.VRAM = after.VRAM
@@ -233,7 +233,7 @@ func (h *History) tick(ctx context.Context) {
 	delta := now.CPUSeconds - h.current.CPUSeconds
 	h.current = now
 	h.metrics.sample(ctx, now, delta)
-	if delta <= 0 && len(h.dirty) == 0 {
+	if delta <= 0 && h.saved == len(h.hours) {
 		return
 	}
 	b := h.bucket()
@@ -275,31 +275,24 @@ func (h *History) flush(ctx context.Context) error {
 	old := cutoff()
 	for len(h.hours) > 0 && h.hours[0].Start < old {
 		h.hours = h.hours[1:]
+		h.saved = max(0, h.saved-1)
 	}
+	first := h.saved
+	h.saved = len(h.hours)
 	if h.db == nil {
-		clear(h.dirty)
 		h.mu.Unlock()
 		return nil
 	}
-	data := map[int64][]byte{}
-	for _, b := range h.hours {
-		if h.dirty[b.Start] {
-			raw, err := json.Marshal(b)
-			if err != nil {
-				h.mu.Unlock()
-				return err
-			}
-			data[b.Start] = raw
-		}
-	}
-	clear(h.dirty)
+	pending := cloneHours(h.hours[first:])
 	h.mu.Unlock()
-	for t, raw := range data {
-		if _, err := h.db.ExecContext(ctx, "INSERT OR REPLACE INTO hours VALUES(?,?)", t, raw); err != nil {
+	for _, hour := range pending {
+		raw, err := json.Marshal(hour)
+		if err == nil {
+			_, err = h.db.ExecContext(ctx, "INSERT OR REPLACE INTO hours VALUES(?,?)", hour.Start, raw)
+		}
+		if err != nil {
 			h.mu.Lock()
-			for start := range data {
-				h.dirty[start] = true
-			}
+			h.saved = first
 			h.mu.Unlock()
 			return err
 		}
@@ -320,20 +313,20 @@ func (h *History) Close() error {
 	return errors.Join(h.flush(ctx), h.db.Close())
 }
 
+func cloneHours(hours []Hour) []Hour {
+	out := make([]Hour, 0, len(hours))
+	old := cutoff()
+	for _, hour := range hours {
+		if hour.Start >= old {
+			hour.Clients = maps.Clone(hour.Clients)
+			out = append(out, hour)
+		}
+	}
+	return out
+}
+
 func (h *History) Snapshot() Activity {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	a := Activity{Now: h.current, Warning: h.warning, Hours: []Hour{}, Resident: []Resident{}}
-	for _, hour := range h.hours {
-		if hour.Start < cutoff() {
-			continue
-		}
-		clients := map[string]Usage{}
-		for k, v := range hour.Clients {
-			clients[k] = v
-		}
-		hour.Clients = clients
-		a.Hours = append(a.Hours, hour)
-	}
-	return a
+	return Activity{Now: h.current, Warning: h.warning, Hours: cloneHours(h.hours), Resident: []Resident{}}
 }

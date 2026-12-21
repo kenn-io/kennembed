@@ -20,7 +20,7 @@ func TestTelemetryGroupsUnknownClientsAndPaths(t *testing.T) {
 	spans := tracetest.NewSpanRecorder()
 	traces := trace.NewTracerProvider(trace.WithSpanProcessor(spans))
 	defer func() { require.NoError(t, traces.Shutdown(t.Context())) }()
-	h := History{metrics: newInstruments(meters.Meter(Scope)), dirty: make(map[int64]bool)}
+	h := History{metrics: newInstruments(meters.Meter(Scope))}
 	ctx, span := traces.Tracer(Scope).Start(t.Context(), "kennembed.encode")
 	h.Record(ctx, "unknown-identifier", "/secret/example.gguf", Usage{Failed: 1, Inputs: 2, Tokens: 17, LatencyMS: 50})
 	span.End()

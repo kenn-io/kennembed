@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -20,14 +19,8 @@ import (
 	"go.kenn.io/kennembed/internal/agentsview"
 	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/tui/termtext"
 )
-
-type modelRow struct {
-	Title, Name   string
-	Dimensions    int
-	DownloadBytes int64
-	Cached        bool
-}
 
 func clientCommand(cmd *cobra.Command, opts embedserver.Options, action string, serve func(context.Context, embedserver.Options) error) error {
 	ctx := cmd.Context()
@@ -43,28 +36,25 @@ func clientCommand(cmd *cobra.Command, opts embedserver.Options, action string, 
 		return err
 	}
 	base := strings.TrimSuffix(endpoint, "/v1")
-	if action == "web" {
-		var activity lab.Activity
-		if err := fetch(ctx, base+"/api/activity", nil, &activity); err != nil {
+	var body *lab.Request
+	path := "/api/activity"
+	switch action {
+	case "web":
+		if err := fetch(ctx, base+path, nil, new(lab.Activity)); err != nil {
 			return err
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), base+"/")
 		return nil
-	}
-	if action == "tui" {
-		var models []modelRow
-		if err := fetch(ctx, base+"/api/models", nil, &models); err != nil {
+	case "tui":
+		m := terminal{ctx: ctx, base: base}
+		if err := fetch(ctx, base+"/api/models", nil, &m.models); err != nil {
 			return err
 		}
-		_, err := tea.NewProgram(terminal{ctx: ctx, base: base, models: models}, tea.WithContext(ctx), tea.WithOutput(cmd.OutOrStdout())).Run()
+		_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithOutput(cmd.OutOrStdout())).Run()
 		return err
-	}
-	var body *lab.Request
-	path := "/api/activity"
-	if action == "models" {
+	case "models":
 		path = "/api/models"
-	}
-	if action == "benchmark" {
+	case "benchmark":
 		path = "/api/benchmark"
 		if opts.DefaultModel == "" {
 			return errors.New("choose a model with --model")
@@ -140,7 +130,7 @@ func fetch(ctx context.Context, url string, in *lab.Request, out any) error {
 type terminal struct {
 	ctx      context.Context
 	base     string
-	models   []modelRow
+	models   []lab.ModelInfo
 	current  int
 	activity lab.Activity
 	result   string
@@ -152,23 +142,23 @@ type refreshed struct {
 	err error
 }
 type completed string
-type refresh struct{}
 
 func (m terminal) Init() tea.Cmd {
-	return func() tea.Msg {
-		var a lab.Activity
-		err := fetch(m.ctx, m.base+"/api/activity", nil, &a)
-		return refreshed{a, err}
-	}
+	return tea.Tick(0, m.refresh)
 }
+
+func (m terminal) refresh(time.Time) tea.Msg {
+	var a lab.Activity
+	err := fetch(m.ctx, m.base+"/api/activity", nil, &a)
+	return refreshed{a, err}
+}
+
 func (m terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
-	case refresh:
-		return m, m.Init()
 	case refreshed:
 		m.activity = v.a
 		m.failure = v.err
-		return m, tea.Tick(2*time.Second, func(time.Time) tea.Msg { return refresh{} })
+		return m, tea.Tick(2*time.Second, m.refresh)
 	case completed:
 		m.busy = false
 		m.result = string(v)
@@ -209,19 +199,11 @@ func (m terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func plain(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-}
 func (m terminal) View() tea.View {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Kennembed    %s\n\n", m.base)
 	if m.failure != nil {
-		fmt.Fprintln(&b, plain(m.failure.Error()))
+		fmt.Fprintln(&b, termtext.SanitizeLine(m.failure.Error()))
 	}
 	now := m.activity.Now
 	fmt.Fprintf(&b, "RAM %.0f MiB    CPU %.2f s", float64(now.RSS)/(1<<20), now.CPUSeconds)
@@ -233,11 +215,12 @@ func (m terminal) View() tea.View {
 	}
 	fmt.Fprintln(&b)
 	for _, r := range m.activity.Resident {
-		fmt.Fprintf(&b, "%s  %d dims\n%s\n", plain(filepath.Base(r.Model)), r.Dimensions, plain(r.Device))
+		fmt.Fprintf(&b, "%s  %d dims\n%s\n", termtext.SanitizeLine(filepath.Base(r.Model)), r.Dimensions, termtext.SanitizeLine(r.Device))
 	}
 	var n, tokens, fail int64
+	since := time.Now().Truncate(time.Hour).Add(-23 * time.Hour).Unix()
 	for _, h := range m.activity.Hours {
-		if h.Start >= time.Now().Truncate(time.Hour).Add(-23*time.Hour).Unix() {
+		if h.Start >= since {
 			for _, v := range h.Clients {
 				n += v.Vectors
 				tokens += v.Tokens
@@ -255,9 +238,9 @@ func (m terminal) View() tea.View {
 		if v.Cached {
 			state = "ready"
 		}
-		fmt.Fprintf(&b, "%s %-25s %5d dims %7.0f MB  %s\n", cursor, plain(v.Title), v.Dimensions, float64(v.DownloadBytes)/1e6, state)
+		fmt.Fprintf(&b, "%s %-25s %5d dims %7.0f MB  %s\n", cursor, termtext.SanitizeLine(v.Title), v.Dimensions, float64(v.DownloadBytes)/1e6, state)
 	}
-	fmt.Fprintf(&b, "\n%s\n\n↑/↓ select   enter run trial   q quit", plain(m.result))
+	fmt.Fprintf(&b, "\n%s\n\n↑/↓ select   enter run trial   q quit", termtext.SanitizeLine(m.result))
 	view := tea.NewView(b.String())
 	view.AltScreen = true
 	return view
