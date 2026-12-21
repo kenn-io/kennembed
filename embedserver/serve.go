@@ -188,15 +188,19 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				return
 			}
 			switch r.URL.Path {
-			case "/api/activity", "/api/models", "/api/benchmark":
+			case "/api/activity", "/api/models", "/api/benchmark", "/api/samples/agentsview":
 				w.Header().Set("Cache-Control", "no-store")
 				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
 					http.Error(w, "same origin required", http.StatusForbidden)
 					return
 				}
-				if r.URL.Path == "/api/benchmark" {
+				if r.URL.Path == "/api/benchmark" || r.URL.Path == "/api/samples/agentsview" {
 					if r.Method != http.MethodPost {
 						http.Error(w, "POST required", http.StatusMethodNotAllowed)
+						return
+					}
+					if r.URL.Path == "/api/samples/agentsview" {
+						agentsViewSample(w, r)
 						return
 					}
 					traced, span := traceRequest(r)

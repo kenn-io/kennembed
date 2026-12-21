@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/embedtest"
 	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
@@ -55,6 +56,8 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 		format.Enum = []any{"", "float", "base64"}
 	}
 	switch value.(type) {
+	case []string:
+		s.Type, s.Types = "array", nil
 	case lab.Request:
 		s.Required = []string{"Model"}
 	case request:
@@ -84,6 +87,16 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 }
 
 func TestKennembedOpenAPI(t *testing.T) {
+	embedtest.AgentsView(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			_, _ = w.Write([]byte(`{"sessions":[{"id":"demo"}]}`))
+		case "/sessions/demo/messages":
+			_, _ = w.Write([]byte(`{"messages":[{"role":"assistant","content":"Shorter vectors"},{"role":"user","content":"Save space"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	engine := &faceEngine{fakeEngine: &fakeEngine{dims: 2}, runFace: func(context.Context, image.Image, embedclient.FaceBox) ([]float32, error) {
@@ -119,6 +132,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 		{"/api/models", nil, []lab.ModelInfo{}, ""},
 		{"/api/benchmark", lab.Request{}, lab.Result{}, string(trial)},
 		{"/api/activity", nil, lab.Activity{}, ""},
+		{"/api/samples/agentsview", sampleRequest{}, []string{}, "{}"},
 		{"/v1/models", nil, modelsResponse{}, ""},
 		{"/v1/models/{id}", nil, pairResponse{}, ""},
 		{"/v1/embed", kitRequest{}, kitResponse{}, `{"model":"nomic-embed-text","inputs":[{"role":"query","text":"hello"}]}`},
@@ -142,10 +156,13 @@ func TestKennembedOpenAPI(t *testing.T) {
 				responses["409"] = object{"description": "The requested vector space no longer matches the configured pair", "content": failure}
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
 			}
-			if _, ok := tc.in.(lab.Request); ok {
+			switch tc.in.(type) {
+			case sampleRequest:
+				responses["424"] = object{"description": "AgentsView sample unavailable", "content": failure}
+			case lab.Request:
 				responses["409"] = object{"description": "Comparison already running", "content": failure}
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
-			} else {
+			default:
 				responses["413"] = object{"description": "Request exceeds a size or work limit", "content": failure}
 				responses["429"] = object{"description": "Server at capacity", "content": failure, "headers": object{
 					"Retry-After": object{"schema": object{"type": "integer", "minimum": 1}},
@@ -176,6 +193,10 @@ func TestKennembedOpenAPI(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.StatusCode, tc.path)
 		require.NoError(t, err, tc.path)
 		validateWire(t, out, reply)
+		if tc.path == "/api/samples/agentsview" {
+			require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
+			require.Equal(t, []any{"Shorter vectors", "Save space"}, reply)
+		}
 	}
 	doc, err := json.MarshalIndent(object{
 		"openapi": "3.1.0", "info": object{"title": "kennembed", "version": embedlocal.Version}, "paths": paths,
