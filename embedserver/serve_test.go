@@ -2,6 +2,7 @@ package embedserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -264,11 +265,16 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		path        string
 		host        string
 		origin      string
 		contentType string
 		wantStatus  int
 	}{
+		{name: "dashboard cross-port", path: "/api/benchmark", origin: "http://localhost:1", contentType: "application/json", wantStatus: http.StatusForbidden},
+		{name: "trial content type", path: "/api/benchmark", contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
+		{name: "trial rejects embedding payload", path: "/api/benchmark", contentType: "application/json", wantStatus: http.StatusBadRequest},
+		{name: "read-only history", path: "/api/activity", contentType: "application/json", wantStatus: http.StatusMethodNotAllowed},
 		{name: "foreign host", host: "rebind.example:1234", contentType: "application/json", wantStatus: http.StatusForbidden},
 		{name: "foreign origin", origin: "https://site.example", contentType: "application/json", wantStatus: http.StatusForbidden},
 		{name: "text plain post", contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
@@ -278,7 +284,7 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			called = false
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, record.Endpoint().BaseURL()+"/v1/embeddings", strings.NewReader(`{"model":"nomic-embed-text","input":"hi"}`))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, record.Endpoint().BaseURL()+cmp.Or(tc.path, "/v1/embeddings"), strings.NewReader(`{"model":"nomic-embed-text","input":"hi"}`))
 			require.NoError(t, err)
 			if tc.host != "" {
 				req.Host = tc.host

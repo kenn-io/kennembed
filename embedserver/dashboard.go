@@ -121,9 +121,8 @@ func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
 			return nil, 0, err
 		}
 		defer work.release()
-		start := time.Now()
 		work.model = req.Model
-		defer func() { d.record(ctx, "benchmark", work, start) }()
+		defer d.record(ctx, "benchmark", work, time.Now())
 		ctx = context.WithValue(ctx, reservationKey{}, work)
 		if err := reserve(ctx, len(texts), 0); err != nil {
 			d.admission.reject(err)
@@ -163,29 +162,18 @@ func (r *reservation) output(model string, vs [][]float32) {
 			r.usage.VectorBytes += int64(len(v)) * 4
 		}
 	}
-	r.success = true
+	r.usage.Failed = 0
 }
 func (d *dashboard) record(ctx context.Context, app string, work *reservation, start time.Time) {
-	u := work.usage
-	if !work.success {
-		u.Failed = 1
-	}
-	u.LatencyMS = float64(time.Since(start)) / 1e6
-	d.history.Record(ctx, app, work.model, u)
+	work.usage.LatencyMS = float64(time.Since(start)) / 1e6
+	d.history.Record(ctx, app, work.model, work.usage)
 }
 
-type modelInfo struct {
-	embedlocal.TextInfo
-	Cached  bool
-	Bytes   int64
-	Problem string
-}
-
-func (d *dashboard) models(ctx context.Context) []modelInfo {
-	var out []modelInfo
+func (d *dashboard) models(ctx context.Context) []lab.ModelInfo {
+	var out []lab.ModelInfo
 	nomic, _ := embedlocal.TextInfoFor(embedlocal.TextModel)
 	for _, m := range append(embedlocal.TextModels(), embedlocal.TextModelOffer{TextInfo: nomic}) {
-		v := modelInfo{TextInfo: m.TextInfo}
+		v := lab.ModelInfo{TextInfo: m.TextInfo}
 		path, err := ResolveModel(ctx, d.library, m.Name, true)
 		if err == nil {
 			if info, e := os.Stat(path); e == nil {
