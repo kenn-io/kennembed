@@ -3,7 +3,6 @@ package lab
 import (
 	"context"
 	"math"
-	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -81,9 +80,4 @@ func (m instruments) sample(ctx context.Context, r Resources, delta float64) {
 	if r.GPUPercent != nil {
 		m.busy.Record(ctx, float64(*r.GPUPercent)/100)
 	}
-}
-
-func (m instruments) batch(d time.Duration) {
-	// A native batch can serve several requests and outlive all of them.
-	m.gpu.Add(context.Background(), d.Seconds())
 }
