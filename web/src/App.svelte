@@ -51,7 +51,8 @@
     GPUTimeMS: number;
     Clients: Record<string, Usage>;
   };
-  type State = {
+  type Activity = {
+    pressure: Record<string, number>;
     Warning: string;
     Now: {
       RSS: number;
@@ -63,7 +64,8 @@
     Resident: { Model: string; Device: string; Dimensions: number }[];
   };
   type Ranking = { NDCG: number | null; Hits: number[] };
-  type Method = "Keyword" | "Vector" | "Hybrid";
+  const methods = ["Keyword", "Vector", "Hybrid"] as const;
+  type Method = (typeof methods)[number];
   type Result = {
     Model: string;
     Device: string;
@@ -91,12 +93,10 @@
     { id: "activity", label: "Activity" },
     { id: "reference", label: "Published benchmarks" },
   ];
-  const methods: Method[] = ["Keyword", "Vector", "Hybrid"];
   let page = $state("compare");
-  let models = $state<Model[]>([]),
+  let models = $state.raw<Model[]>([]),
     selected = $state<string[]>([]);
-  let activity = $state<State>(),
-    pressure = $state<Record<string, number>>();
+  let activity = $state.raw<Activity>();
   let error = $state(""),
     serverError = $state(""),
     modelError = $state("");
@@ -104,10 +104,10 @@
     qPrefix = $state(""),
     dPrefix = $state("");
   let source = $state("kit"),
-    docs = $state<string[]>([]),
+    docs = $state.raw<string[]>([]),
     query = $state(""),
     relevant = $state<number[]>([]);
-  let results = $state<Result[]>([]),
+  let results = $state.raw<Result[]>([]),
     question = $state(0),
     method = $state<Method>("Hybrid");
   let controller = $state<AbortController>(),
@@ -121,8 +121,7 @@
     return checked ? [...items, item] : items.filter((value) => value !== item);
   }
   let choices = $derived([
-    ...selected,
-    ...(custom.trim() ? [custom.trim()] : []),
+    ...new Set(custom.trim() ? [...selected, custom.trim()] : selected),
   ]);
   let missing = $derived(
     models.filter((m) => selected.includes(m.Name) && !m.Cached),
@@ -137,20 +136,21 @@
     const rows = new Map<string, Usage>();
     for (const h of hours)
       for (const [app, v] of Object.entries(h.Clients)) {
-        const sum = rows.get(app) ?? {
-          Requests: 0,
-          Failed: 0,
-          Inputs: 0,
-          Tokens: 0,
-          Vectors: 0,
-          VectorBytes: 0,
-          LatencyMS: 0,
-        };
-        for (const k of Object.keys(v) as (keyof Usage)[]) sum[k] += v[k];
-        rows.set(app, sum);
+        const sum = rows.get(app);
+        if (!sum) rows.set(app, { ...v });
+        else for (const k of Object.keys(v) as (keyof Usage)[]) sum[k] += v[k];
       }
-    return [...rows.entries()].sort((a, b) => b[1].Vectors - a[1].Vectors);
+    return [...rows].sort((a, b) => b[1].Vectors - a[1].Vectors);
   });
+  let history = $derived(
+    hours
+      .filter((h) => Object.keys(h.Clients).length)
+      .map((h) => ({
+        start: h.Start,
+        vectors: Object.values(h.Clients).reduce((n, v) => n + v.Vectors, 0),
+      })),
+  );
+  let maxVectors = $derived(Math.max(1, ...history.map((h) => h.vectors)));
   const mb = (n: number) =>
     n >= 1e9
       ? (n / 1e9).toFixed(2) + " GB"
@@ -159,6 +159,8 @@
         : (n / 1000).toFixed(1) + " kB";
   const mib = (n: number | null | undefined) =>
     n == null ? "Unavailable" : (n / 1048576).toFixed(0) + " MiB";
+  const weights = (model: Model) =>
+    mb(model.Cached ? model.Bytes : model.DownloadBytes);
   const title = (name: string) =>
     models.find((m) => m.Name === name)?.Title ?? name;
   const time = (ms: number) =>
@@ -197,12 +199,11 @@
     async function refresh() {
       if (!document.hidden)
         try {
-          const [a, p] = await Promise.all([
+          const [snapshot, ping] = await Promise.all([
             read("/api/activity"),
             read("/api/ping"),
           ]);
-          activity = a;
-          pressure = p.pressure;
+          activity = { ...snapshot, pressure: ping.pressure };
           serverError = "";
         } catch (e) {
           serverError = String(e);
@@ -245,7 +246,7 @@
     error = "";
     results = [];
     question = 0;
-    const names = Array.from(new Set(choices));
+    const names = choices;
     try {
       for (const [i, name] of names.entries()) {
         progress =
@@ -266,7 +267,7 @@
             headers: { "Content-Type": "application/json" },
             signal: abort.signal,
           });
-          results.push(answer);
+          results = [...results, answer];
         } catch (e) {
           if (abort.signal.aborted) {
             error += "Comparison stopped.";
@@ -284,6 +285,10 @@
   }
 </script>
 
+{#snippet reading(label: string, value: string)}
+  <div class="pair"><span>{label}</span><strong>{value}</strong></div>
+{/snippet}
+
 <TopBar {tabs} bind:active={page} ariaLabel="Kennembed views">
   {#snippet left()}<strong class="brand">
       <Boxes size={18} />Kennembed
@@ -298,8 +303,8 @@
         {serverError
           ? "Offline"
           : activity
-            ? pressure?.pending_requests
-              ? pressure.pending_requests + " in flight"
+            ? activity.pressure?.pending_requests
+              ? activity.pressure.pending_requests + " in flight"
               : "Local server"
             : "Connecting"}
       </Chip>
@@ -319,35 +324,25 @@
       title="Server activity"
       description="Process and device readings update every two seconds. GPU utilization and VRAM include other applications."
     />
-    {#if activity && pressure}
+    {#if activity?.pressure}
+      {@const { Now, pressure } = activity}
       <div class="columns">
         <Card
           title="Server process"
           meta={pressure.queued_inputs + " queued inputs"}
         >
-          <div class="pair">
-            <span>Resident memory</span><strong>{mib(activity.Now.RSS)}</strong>
-          </div>
-          <div class="pair">
-            <span>CPU time</span><strong>
-              {activity.Now.CPUSeconds.toFixed(1)} s
-            </strong>
-          </div>
+          {@render reading("Resident memory", mib(Now.RSS))}
+          {@render reading("CPU time", Now.CPUSeconds.toFixed(1) + " s")}
         </Card>
         <Card
           title="Whole device"
           meta={pressure.active_gpu_batches + " active GPU batches"}
         >
-          <div class="pair">
-            <span>GPU utilization</span><strong>
-              {activity.Now.GPUPercent == null
-                ? "Unavailable"
-                : activity.Now.GPUPercent + "%"}
-            </strong>
-          </div>
-          <div class="pair">
-            <span>VRAM</span><strong>{mib(activity.Now.VRAM)}</strong>
-          </div>
+          {@render reading(
+            "GPU utilization",
+            Now.GPUPercent == null ? "Unavailable" : Now.GPUPercent + "%",
+          )}
+          {@render reading("VRAM", mib(Now.VRAM))}
         </Card>
       </div>
       <PageHeader title="Loaded models" level={2} size="medium" />
@@ -397,34 +392,17 @@
           overhead.
         </p>
         <PageHeader title="Hourly history" level={2} size="medium" />
-        {#each hours
-          .slice()
-          .reverse()
-          .filter((h) => Object.keys(h.Clients).length)
-          .slice(0, 48) as h}
-          {@const total = Object.values(h.Clients).reduce(
-            (n, v) => n + v.Vectors,
-            0,
-          )}
+        {#each history.slice(-48).reverse() as { start, vectors }}
           <div class="hour">
             <span>
-              {new Date(h.Start * 1000).toLocaleString(undefined, {
+              {new Date(start * 1000).toLocaleString(undefined, {
                 month: "short",
                 day: "numeric",
                 hour: "numeric",
               })}
             </span>
-            <meter
-              min="0"
-              max={Math.max(
-                1,
-                ...hours.map((h) =>
-                  Object.values(h.Clients).reduce((n, v) => n + v.Vectors, 0),
-                ),
-              )}
-              value={total}
-              aria-label="Vectors"
-            ></meter>{total} vectors
+            <meter min="0" max={maxVectors} value={vectors} aria-label="Vectors"
+            ></meter>{vectors} vectors
           </div>
         {/each}
       {:else}<EmptyState
@@ -457,7 +435,7 @@
               </Chip>
             </td><td>{m.Languages}</td><td>{m.MaxTokens}</td><td>
               {m.Dimensions}
-            </td><td>{mb(m.Cached ? m.Bytes : m.DownloadBytes)}</td>
+            </td><td>{weights(m)}</td>
           </tr>{/each}
       </Table>
       <p>
@@ -504,7 +482,7 @@
                           >
                             Cached
                           </Chip>{:else}Download{/if}<small>
-                          {mb(m.Cached ? m.Bytes : m.DownloadBytes)}
+                          {weights(m)}
                         </small>
                       </span>
                     </span>
@@ -742,15 +720,17 @@
         </div>
         <div class="ranks">
           {#each results as r}
+            {@const comparison = r.Comparisons[question]}
+            {@const ranking = comparison[method]}
             <Card title={title(r.Model)}>
-              {#if r.Comparisons[question][method].NDCG != null}
+              {#if ranking.NDCG != null}
                 <p>
-                  nDCG@10 · {r.Comparisons[question][method].NDCG?.toFixed(3)}
+                  nDCG@10 · {ranking.NDCG.toFixed(3)}
                 </p>
               {/if}
               <ol>
-                {#each r.Comparisons[question][method].Hits as id}<li>
-                    {#if r.Comparisons[question].Relevant.includes(id)}<Chip
+                {#each ranking.Hits as id}<li>
+                    {#if comparison.Relevant.includes(id)}<Chip
                         size="sm"
                         tone="success"
                         uppercase={false}
