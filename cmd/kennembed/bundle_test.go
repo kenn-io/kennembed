@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kenn-io/kennembed/internal/embedtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/embedtest"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
@@ -94,6 +94,8 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 	client, err := embedclient.New(embedclient.Options{
 		Model:      embedconfig.Model{Name: textModel, Dimensions: 768, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
 		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+		// The first request includes cold model loading on the CI runner.
+		Transport: embedconfig.Transport{Timeout: 2 * time.Minute},
 	})
 	require.NoError(t, err)
 

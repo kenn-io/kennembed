@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
@@ -53,6 +55,8 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 		format.Enum = []any{"", "float", "base64"}
 	}
 	switch value.(type) {
+	case lab.Request:
+		s.Required = []string{"Model"}
 	case request:
 		s.Required = []string{"input"}
 	case kitRequest:
@@ -96,6 +100,10 @@ func TestKennembedOpenAPI(t *testing.T) {
 	faceJSON, err := json.Marshal(face)
 	require.NoError(t, err)
 
+	model := filepath.Join(t.TempDir(), "fixture.gguf")
+	require.NoError(t, os.WriteFile(model, []byte("GGUF"), 0600))
+	trial, err := json.Marshal(map[string]string{"Model": model})
+	require.NoError(t, err)
 	type object = map[string]any
 	content := func(s *jsonschema.Schema) object {
 		return object{"application/json": object{"schema": s}}
@@ -108,6 +116,9 @@ func TestKennembedOpenAPI(t *testing.T) {
 		body    string
 	}{
 		{"/api/ping", nil, pingResponse{}, ""},
+		{"/api/models", nil, []lab.ModelInfo{}, ""},
+		{"/api/benchmark", lab.Request{}, lab.Result{}, string(trial)},
+		{"/api/activity", nil, lab.Activity{}, ""},
 		{"/v1/models", nil, modelsResponse{}, ""},
 		{"/v1/models/{id}", nil, pairResponse{}, ""},
 		{"/v1/embed", kitRequest{}, kitResponse{}, `{"model":"nomic-embed-text","inputs":[{"role":"query","text":"hello"}]}`},
@@ -131,11 +142,16 @@ func TestKennembedOpenAPI(t *testing.T) {
 				responses["409"] = object{"description": "The requested vector space no longer matches the configured pair", "content": failure}
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
 			}
-			responses["413"] = object{"description": "Request exceeds a size or work limit", "content": failure}
-			responses["429"] = object{"description": "Server at capacity", "content": failure, "headers": object{
-				"Retry-After": object{"schema": object{"type": "integer", "minimum": 1}},
-				"Server":      object{"schema": object{"type": "string", "enum": []string{"kennembed"}}},
-			}}
+			if _, ok := tc.in.(lab.Request); ok {
+				responses["409"] = object{"description": "Comparison already running", "content": failure}
+				responses["424"] = object{"description": "Model unavailable", "content": failure}
+			} else {
+				responses["413"] = object{"description": "Request exceeds a size or work limit", "content": failure}
+				responses["429"] = object{"description": "Server at capacity", "content": failure, "headers": object{
+					"Retry-After": object{"schema": object{"type": "integer", "minimum": 1}},
+					"Server":      object{"schema": object{"type": "string", "enum": []string{"kennembed"}}},
+				}}
+			}
 			responses["default"] = object{"description": "Request or inference error", "content": failure}
 			in := wireSchema(t, tc.in)
 			op["requestBody"] = object{"required": true, "content": content(in)}

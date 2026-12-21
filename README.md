@@ -7,20 +7,106 @@ faces. Installed models work offline.
 Kennembed was extracted from [Kit](https://github.com/kenn-io/kit/tree/500523f70281e9728953af921b9f71517464a689/kennembed).
 It shares the protocol 2 runtime directory, configuration and model caches.
 Kit still provides the Go client, installer and discovery packages. Direct
-server users import `github.com/kenn-io/kennembed/embedserver`.
+server users import `go.kenn.io/kennembed/embedserver`.
 
 See the [installation guide](https://github.com/kenn-io/kit/blob/main/docs/kennembed.md),
 [HTTP contract](openapi.json) and [model comparison](https://github.com/kenn-io/kit/blob/main/docs/embedding-models.md).
 
+## Compare models locally
+
+Run `kennembed web` and open the loopback URL it prints. If Kennembed is already
+running in the same data directory, the command connects to it. Otherwise it
+runs in the foreground. A bare `kennembed` or `kennembed serve` still starts
+the server. Use the same `--data-dir` on all commands if you set one.
+
+- **Published benchmarks** shows Kit’s December 2026 measurements for ten
+  models across five datasets and four machines. nDCG@10 scores how early
+  relevant documents appear in the first ten results. Higher is better.
+- **Compare** runs the same inputs through each selected text model locally.
+  The built-in trial has 12 questions adapted from Kit guides. It is a quick
+  check on your hardware, separate from the 470 published queries. Missing
+  weights require explicit download approval. Running a trial can evict
+  a resident model.
+- **Models** shows cache status, file size, language coverage, context and
+  dimensions. Compare also accepts a GGUF path or an `ollama:` reference.
+  Supply any required query and document prefixes for custom models.
+- **Activity** shows process CPU time, resident memory, GPU text batch time
+  and embedding volume. Linux devices that expose a single DRM utilization
+  counter can also show whole-device GPU use and VRAM. Other work can affect
+  these readings. Vector storage estimates use four bytes per dimension
+  and exclude database overhead.
+
+From a second terminal, run `kennembed tui` and use the arrow keys and Enter
+to test a cached model. Press q to quit. For JSON output, use
+`kennembed status`, `kennembed models` or the following command.
+
+```sh
+kennembed benchmark --model bartowski/granite-embedding-30m-english-GGUF:F16
+```
+
+Add `--download` to fetch missing weights. Add `--corpus sample.json` to
+supply documents and a query. `Relevant` lists zero-based document numbers.
+Omit it to inspect rankings without assigning a score.
+
+```json
+{"Documents":["A rail ticket","An apple pie recipe"],"Query":"train fare","Relevant":[0]}
+```
+
+In the web UI select **Sample from an application** to try an AgentsView
+conversation export (JSONL), a Kata issue export (JSONL), or individual
+Markdown and text files such as DocBank documents. Select a small export
+and review the sample before running. The first 256 nonempty documents are
+used, with limits of 4 MiB per request and 1,024 chunks. The server compares
+BM25, best-chunk vector similarity and reciprocal rank fusion in memory.
+
+Activity stores up to 30 days of hourly aggregates in `activity.sqlite`
+under the server data directory. It saves about once a minute and on clean
+shutdown. Known client labels from the optional `X-Kenn-App` header and
+built-in model titles group the counts. Unknown names are grouped together.
+This history contains no document text, queries, vectors or custom model
+paths. CLI benchmark output includes your sample and should be treated as
+private. Export is off by default.
+
+## OpenTelemetry
+
+Set the standard exporter variables on the server process before starting it.
+This example exports traces and sends metrics every ten seconds to a local
+OTLP receiver. Set `OTEL_SDK_DISABLED=true` to disable both.
+
+```sh
+OTEL_SERVICE_NAME=kennembed \
+OTEL_METRICS_EXPORTER=otlp OTEL_TRACES_EXPORTER=otlp \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+OTEL_METRIC_EXPORT_INTERVAL=10000 kennembed serve
+```
+
+Choose either signal independently. For gRPC, use `grpc` and the receiver’s
+gRPC endpoint. An existing server keeps its startup settings. The web and
+terminal clients do not reconfigure it. Embedded Go applications supply
+their own OpenTelemetry providers.
+
+- Graph `kennembed.request.duration` (seconds) by `kennembed.client`,
+  `kennembed.model` and `kennembed.failed`. The same labels apply to counts
+  of requests, inputs, tokens, vectors and float32 bytes (`kennembed.vector.size`).
+- Compare `kennembed.process.cpu.time` and `kennembed.gpu.batch.time`
+  (cumulative seconds) with `kennembed.process.memory` (resident bytes).
+  On supported devices, `kennembed.device.memory` is VRAM in bytes and
+  `kennembed.device.utilization` is a fraction from 0 to 1.
+- Trace individual embedding requests and the encode calls within a trial.
+  Span names use fixed routes. Custom paths and client labels collapse into
+  common groups. Inputs, queries, vectors and raw errors stay out of exports.
+  Configure credentials and resource attributes only for a trusted collector.
+
 ## Build from source
 
-Use the Go version in go.mod, Python 3 and a C++ compiler. Stage the verified
+Use the Go version in go.mod, Bun 1.4.5, Node 24, Python 3 and a C++ compiler. Stage the verified
 runtime libraries and build the executable into the same directory.
 
 ```sh
 python3 .github/scripts/stage-onnx.py --output .local/bundle
-go build -o .local/bundle/kennembed ./cmd/kennembed
-.local/bundle/kennembed
+make build
+.local/bundle/kennembed web
 ```
 
 Run `go test ./...` for the portable tests. For native parity, set

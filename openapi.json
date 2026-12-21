@@ -5,6 +5,517 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/activity": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Now": {
+                      "type": "object",
+                      "properties": {
+                        "RSS": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "CPUSeconds": {
+                          "type": "number"
+                        },
+                        "GPUPercent": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ]
+                        },
+                        "VRAM": {
+                          "type": [
+                            "null",
+                            "integer"
+                          ],
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "RSS",
+                        "CPUSeconds",
+                        "GPUPercent",
+                        "VRAM"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "Hours": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "Start": {
+                            "type": "integer"
+                          },
+                          "Clients": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "Requests": {
+                                  "type": "integer"
+                                },
+                                "Failed": {
+                                  "type": "integer"
+                                },
+                                "Inputs": {
+                                  "type": "integer"
+                                },
+                                "Tokens": {
+                                  "type": "integer"
+                                },
+                                "Vectors": {
+                                  "type": "integer"
+                                },
+                                "VectorBytes": {
+                                  "type": "integer"
+                                },
+                                "LatencyMS": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "Requests",
+                                "Failed",
+                                "Inputs",
+                                "Tokens",
+                                "Vectors",
+                                "VectorBytes",
+                                "LatencyMS"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "CPUSeconds": {
+                            "type": "number"
+                          },
+                          "GPUTimeMS": {
+                            "type": "number"
+                          },
+                          "PeakRSS": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "PeakVRAM": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "Start",
+                          "Clients",
+                          "CPUSeconds",
+                          "GPUTimeMS",
+                          "PeakRSS",
+                          "PeakVRAM"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "Warning": {
+                      "type": "string"
+                    },
+                    "Resident": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "Model": {
+                            "type": "string"
+                          },
+                          "Device": {
+                            "type": "string"
+                          },
+                          "Dimensions": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "Model",
+                          "Device",
+                          "Dimensions"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "Now",
+                    "Hours",
+                    "Warning",
+                    "Resident"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "description": "Success"
+          }
+        }
+      }
+    },
+    "/api/benchmark": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Model": {
+                    "type": "string"
+                  },
+                  "Documents": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "Query": {
+                    "type": "string"
+                  },
+                  "Relevant": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "Download": {
+                    "type": "boolean"
+                  },
+                  "QueryPrefix": {
+                    "type": "string"
+                  },
+                  "DocumentPrefix": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "Model"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "CPUSeconds": {
+                      "type": "number"
+                    },
+                    "GPUTimeMS": {
+                      "type": "number"
+                    },
+                    "RSS": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "VRAM": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ],
+                      "minimum": 0
+                    },
+                    "ModelBytes": {
+                      "type": "integer"
+                    },
+                    "Model": {
+                      "type": "string"
+                    },
+                    "Device": {
+                      "type": "string"
+                    },
+                    "Documents": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "Comparisons": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "Question": {
+                            "type": "string"
+                          },
+                          "Relevant": {
+                            "type": [
+                              "null",
+                              "array"
+                            ],
+                            "items": {
+                              "type": "integer"
+                            }
+                          },
+                          "Keyword": {
+                            "type": "object",
+                            "properties": {
+                              "Hits": {
+                                "type": [
+                                  "null",
+                                  "array"
+                                ],
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "NDCG": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "Hits",
+                              "NDCG"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "Vector": {
+                            "type": "object",
+                            "properties": {
+                              "Hits": {
+                                "type": [
+                                  "null",
+                                  "array"
+                                ],
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "NDCG": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "Hits",
+                              "NDCG"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "Hybrid": {
+                            "type": "object",
+                            "properties": {
+                              "Hits": {
+                                "type": [
+                                  "null",
+                                  "array"
+                                ],
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "NDCG": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "Hits",
+                              "NDCG"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "Question",
+                          "Relevant",
+                          "Keyword",
+                          "Vector",
+                          "Hybrid"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "Chunks": {
+                      "type": "integer"
+                    },
+                    "Dimensions": {
+                      "type": "integer"
+                    },
+                    "Tokens": {
+                      "type": "integer"
+                    },
+                    "LoadMS": {
+                      "type": "number"
+                    },
+                    "IndexMS": {
+                      "type": "number"
+                    },
+                    "QueryMS": {
+                      "type": "number"
+                    },
+                    "VectorBytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "CPUSeconds",
+                    "GPUTimeMS",
+                    "RSS",
+                    "VRAM",
+                    "ModelBytes",
+                    "Model",
+                    "Device",
+                    "Documents",
+                    "Comparisons",
+                    "Chunks",
+                    "Dimensions",
+                    "Tokens",
+                    "LoadMS",
+                    "IndexMS",
+                    "QueryMS",
+                    "VectorBytes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Comparison already running"
+          },
+          "424": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Model unavailable"
+          },
+          "default": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Request or inference error"
+          }
+        }
+      }
+    },
+    "/api/models": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "Name": {
+                        "type": "string"
+                      },
+                      "Title": {
+                        "type": "string"
+                      },
+                      "Languages": {
+                        "type": "string"
+                      },
+                      "Dimensions": {
+                        "type": "integer"
+                      },
+                      "MaxTokens": {
+                        "type": "integer"
+                      },
+                      "QueryPrefix": {
+                        "type": "string"
+                      },
+                      "DocumentPrefix": {
+                        "type": "string"
+                      },
+                      "DownloadBytes": {
+                        "type": "integer"
+                      },
+                      "Cached": {
+                        "type": "boolean"
+                      },
+                      "Bytes": {
+                        "type": "integer"
+                      },
+                      "Problem": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "Name",
+                      "Title",
+                      "Languages",
+                      "Dimensions",
+                      "MaxTokens",
+                      "QueryPrefix",
+                      "DocumentPrefix",
+                      "DownloadBytes",
+                      "Cached",
+                      "Bytes",
+                      "Problem"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "description": "Success"
+          }
+        }
+      }
+    },
     "/api/ping": {
       "get": {
         "responses": {

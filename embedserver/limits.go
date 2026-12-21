@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync/atomic"
 
+	"go.kenn.io/kennembed/internal/lab"
+
 	"go.kenn.io/kit/admission"
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/time/rate"
@@ -69,6 +71,8 @@ var (
 // The HTTP handler owns the reservation until it finishes writing the response.
 // A native batch can outlive a canceled request and retains its own GPU slot.
 type reservation struct {
+	usage        lab.Usage
+	model        string
 	releaseModel func()
 	server       *requestAdmission
 	charge       *admission.Reservation
@@ -85,7 +89,8 @@ func (a *requestAdmission) begin() (*reservation, error) {
 		charge.Release()
 		return nil, errBusy
 	}
-	return &reservation{server: a, charge: charge}, nil
+	// Only a completed output clears the failure count.
+	return &reservation{server: a, charge: charge, usage: lab.Usage{Failed: 1}}, nil
 }
 
 func (r *reservation) release() {
@@ -102,6 +107,8 @@ func reserve(ctx context.Context, inputs, tokens int) error {
 	if r == nil {
 		return nil
 	}
+	r.usage.Inputs += int64(inputs)
+	r.usage.Tokens += int64(tokens)
 	return r.charge.Grow(admission.Weights{"inputs": inputs, "tokens": tokens})
 }
 
