@@ -194,7 +194,8 @@ func (h *History) sample(ctx context.Context) Resources {
 				if e != nil {
 					return 0, e
 				}
-				return strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+				// Device memory must fit the signed OpenTelemetry gauge.
+				return strconv.ParseUint(strings.TrimSpace(string(b)), 10, 63)
 			}
 			if n, e := read(cards[0]); e == nil && n <= 100 {
 				r.GPUPercent = new(int(n))
