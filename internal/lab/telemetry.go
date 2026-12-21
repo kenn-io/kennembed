@@ -73,8 +73,10 @@ func (m instruments) sample(ctx context.Context, r Resources, delta float64) {
 	if r.RSS > 0 && r.RSS <= math.MaxInt64 {
 		m.ram.Record(ctx, int64(r.RSS))
 	}
-	if r.VRAM != nil && *r.VRAM <= math.MaxInt64 {
-		m.vram.Record(ctx, int64(*r.VRAM))
+	if r.VRAM != nil {
+		if vram := *r.VRAM; vram <= math.MaxInt64 {
+			m.vram.Record(ctx, int64(vram))
+		}
 	}
 	if r.GPUPercent != nil {
 		m.busy.Record(ctx, float64(*r.GPUPercent)/100)
