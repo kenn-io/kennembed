@@ -116,7 +116,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 		body    string
 	}{
 		{"/api/ping", nil, pingResponse{}, ""},
-		{"/api/models", nil, []modelInfo{}, ""},
+		{"/api/models", nil, []lab.ModelInfo{}, ""},
 		{"/api/benchmark", lab.Request{}, lab.Result{}, string(trial)},
 		{"/api/activity", nil, lab.Activity{}, ""},
 		{"/v1/models", nil, modelsResponse{}, ""},

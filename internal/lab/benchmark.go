@@ -36,6 +36,13 @@ var examples = []struct{ question, passage string }{
 	{"Do I have to rebuild after changing models?", "Vectors from different models can be incompatible even at equal width. A changed vector space requires re-embedding the index."},
 }
 
+type ModelInfo struct {
+	embedlocal.TextInfo
+	Cached  bool
+	Bytes   int64
+	Problem string
+}
+
 type Request struct {
 	Model                       string
 	Documents                   []string
