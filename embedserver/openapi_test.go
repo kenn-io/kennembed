@@ -58,8 +58,10 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 	switch value.(type) {
 	case []string:
 		s.Type, s.Types = "array", nil
-	case lab.Request:
+	case lab.IndexRequest:
 		s.Required = []string{"Model"}
+	case trialRequest:
+		s.Required = nil
 	case request:
 		s.Required = []string{"input"}
 	case kitRequest:
@@ -115,7 +117,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 
 	model := filepath.Join(t.TempDir(), "fixture.gguf")
 	require.NoError(t, os.WriteFile(model, []byte("GGUF"), 0600))
-	trial, err := json.Marshal(map[string]string{"Model": model})
+	index, err := json.Marshal(map[string]string{"Model": model})
 	require.NoError(t, err)
 	type object = map[string]any
 	content := func(s *jsonschema.Schema) object {
@@ -130,9 +132,12 @@ func TestKennembedOpenAPI(t *testing.T) {
 	}{
 		{"/api/ping", nil, pingResponse{}, ""},
 		{"/api/models", nil, []modelInfo{}, ""},
-		{"/api/benchmark", lab.Request{}, lab.Result{}, string(trial)},
+		{"/api/setup", nil, setupInfo{}, ""},
+		// Later trial calls use the sample and index the earlier ones made.
+		{"/api/trial", trialRequest{}, trialSample{}, `{"AgentsView":true}`},
+		{"/api/trial/index", lab.IndexRequest{}, lab.Index{}, string(index)},
+		{"/api/trial/search", searchRequest{}, []lab.Finding{}, `{"Query":"save space"}`},
 		{"/api/activity", nil, lab.Activity{}, ""},
-		{"/api/samples/agentsview", sampleRequest{}, []string{}, "{}"},
 		{"/v1/models", nil, modelsResponse{}, ""},
 		{"/v1/models/{id}", nil, pairResponse{}, ""},
 		{"/v1/embed", kitRequest{}, kitResponse{}, `{"model":"nomic-embed-text","inputs":[{"role":"query","text":"hello"}]}`},
@@ -157,11 +162,17 @@ func TestKennembedOpenAPI(t *testing.T) {
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
 			}
 			switch tc.in.(type) {
-			case sampleRequest:
-				responses["424"] = object{"description": "AgentsView sample unavailable", "content": failure}
-			case lab.Request:
-				responses["409"] = object{"description": "Comparison already running", "content": failure}
-				responses["424"] = object{"description": "Model unavailable", "content": failure}
+			case trialRequest, lab.IndexRequest, searchRequest:
+				responses["409"] = object{"description": "Another trial request is running", "content": failure}
+				if tc.path != "/api/trial" {
+					responses["410"] = object{"description": "The sample expired", "content": failure}
+				}
+				if tc.path != "/api/trial/search" {
+					responses["424"] = object{"description": "AgentsView or the model is unavailable", "content": failure}
+				}
+			}
+			switch tc.in.(type) {
+			case trialRequest:
 			default:
 				responses["413"] = object{"description": "Request exceeds a size or work limit", "content": failure}
 				responses["429"] = object{"description": "Server at capacity", "content": failure, "headers": object{
@@ -193,9 +204,9 @@ func TestKennembedOpenAPI(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.StatusCode, tc.path)
 		require.NoError(t, err, tc.path)
 		validateWire(t, out, reply)
-		if tc.path == "/api/samples/agentsview" {
+		if tc.path == "/api/trial" {
 			require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
-			require.Equal(t, []any{"Shorter vectors", "Save space"}, reply)
+			require.Len(t, reply.(map[string]any)["Documents"], 2)
 		}
 	}
 	doc, err := json.MarshalIndent(object{

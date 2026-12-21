@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/agentsview"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/porttest"
@@ -298,29 +300,81 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 	}
 }
 
-func TestAgentsViewSampleRequiresLocalJSONPost(t *testing.T) {
+func TestTrialRequests(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
 	ctx, cancel := context.WithCancel(t.Context())
 	_, record, done := startServe(t, ctx, t.TempDir(), &fakeEngine{dims: 2}, daemon.Endpoint.ListenContext)
 	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
 	base := record.Endpoint().BaseURL()
+	const sample = `{"Documents":[{"Title":"a","Text":"a"},{"Title":"b","Text":"b"}]}`
 	for _, tc := range []struct {
-		method, origin, contentType, body string
-		status                            int
+		name, method, path, origin, contentType, body string
+		status                                        int
 	}{
-		{"GET", base, "", "", http.StatusMethodNotAllowed},
-		{"POST", "http://localhost:1", "application/json", "{}", http.StatusForbidden},
-		{"POST", base, "text/plain", "{}", http.StatusUnsupportedMediaType},
-		{"POST", base, "application/json", `{"url":"http://example.invalid"}`, http.StatusBadRequest},
-		{"POST", base, "application/json", "{}", http.StatusFailedDependency},
+		{"method", "GET", "/api/trial", base, "", "", http.StatusMethodNotAllowed},
+		{"origin", "POST", "/api/trial", "http://localhost:1", "application/json", sample, http.StatusForbidden},
+		{"content type", "POST", "/api/trial", base, "text/plain", sample, http.StatusUnsupportedMediaType},
+		{"unknown field", "POST", "/api/trial", base, "application/json", `{"url":"http://example.invalid"}`, http.StatusBadRequest},
+		{"no AgentsView", "POST", "/api/trial", base, "application/json", `{"AgentsView":true}`, http.StatusFailedDependency},
+		{"no sample", "POST", "/api/trial/index", base, "application/json", `{"Model":"nomic-embed-text"}`, http.StatusGone},
+		{"sample", "POST", "/api/trial", base, "application/json", sample, http.StatusOK},
+		{"no index", "POST", "/api/trial/search", base, "application/json", `{"Query":"a"}`, http.StatusBadRequest},
 	} {
-		req, err := http.NewRequestWithContext(ctx, tc.method, base+"/api/samples/agentsview", strings.NewReader(tc.body))
-		require.NoError(t, err)
-		req.Header.Set("Origin", tc.origin)
-		req.Header.Set("Content-Type", tc.contentType)
-		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-		require.NoError(t, err)
-		require.NoError(t, res.Body.Close())
-		assert.Equal(t, tc.status, res.StatusCode)
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(ctx, tc.method, base+tc.path, strings.NewReader(tc.body))
+			require.NoError(t, err)
+			req.Header.Set("Origin", tc.origin)
+			req.Header.Set("Content-Type", tc.contentType)
+			res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			require.NoError(t, err)
+			require.NoError(t, res.Body.Close())
+			assert.Equal(t, tc.status, res.StatusCode)
+		})
+	}
+}
+
+// A request that outlives its connection must still reach the usage history.
+func TestShutdownKeepsUsage(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	// Encoding a huge vector keeps the handler busy after the model is free.
+	vector := make([]float32, 1<<21)
+	vector[0] = 1
+	e := &fakeEngine{dims: len(vector), run: func(context.Context, string) ([]float32, int, error) {
+		close(entered)
+		<-release
+		return vector, 1, nil
+	}}
+	_, record, done := startServe(t, ctx, dir, e, daemon.Endpoint.ListenContext)
+	reply := startEmbeddingRequest(t, record, "/v1/embeddings", `{"model":"nomic-embed-text","input":"x"}`)
+	<-entered
+	cancel()
+	require.Error(t, <-reply)
+	close(release)
+	require.NoError(t, <-done)
+	history, err := lab.Open(t.Context(), dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, history.Close()) }()
+	var requests int64
+	for _, hour := range history.Snapshot().Hours {
+		for _, use := range hour.Clients {
+			requests += use.Requests
+		}
+	}
+	assert.Equal(t, int64(1), requests)
+}
+
+func TestLocalReference(t *testing.T) {
+	for endpoint, want := range map[string]string{
+		"":                            "m",
+		"http://127.0.0.1:11434/v1":   "ollama:m",
+		"http://localhost:11434":      "ollama:m",
+		"http://127.0.0.1:8421/v1":    "",
+		"http://192.0.2.1:11434/v1":   "",
+		"http://example.invalid:80/v": "",
+	} {
+		assert.Equal(t, want, localReference(agentsview.Setup{Model: "m", Endpoint: endpoint}), endpoint)
 	}
 }

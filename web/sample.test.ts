@@ -9,7 +9,7 @@ test("Kata exports omit deleted issues and unrelated records", () => {
   ];
   expect(
     sample("issues.jsonl", records.map((r) => JSON.stringify(r)).join("\n")),
-  ).toEqual(["Title\n\nText"]);
+  ).toEqual([{ Title: "Title", Text: "Title\n\nText" }]);
 });
 
 test("AgentsView text uses byte offsets and excludes tools and deleted messages", () => {
@@ -27,7 +27,7 @@ test("AgentsView text uses byte offsets and excludes tools and deleted messages"
   ];
   const parse = () =>
     sample("conversation.jsonl", rows.map((r) => JSON.stringify(r)).join("\n"));
-  expect(parse()).toEqual(["é?", "ok"]);
+  expect(parse().map((d) => d.Text)).toEqual(["é?", "ok"]);
   rows[3].offset = 1;
   expect(parse).toThrow("Invalid message text");
   rows.pop();
@@ -35,6 +35,10 @@ test("AgentsView text uses byte offsets and excludes tools and deleted messages"
 });
 
 test("DocBank text files remain individual documents", () => {
-  expect(sample("doc.md", "# One\n\nTwo")).toEqual(["# One\n\nTwo"]);
-  expect(sample("doc.txt", "Three")).toEqual(["Three"]);
+  expect(sample("doc.md", "# One\n\nTwo")).toEqual([
+    { Title: "doc.md", Text: "# One\n\nTwo" },
+  ]);
+  expect(sample("doc.txt", "Three")).toEqual([
+    { Title: "doc.txt", Text: "Three" },
+  ]);
 });

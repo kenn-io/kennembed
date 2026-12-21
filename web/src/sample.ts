@@ -1,7 +1,9 @@
 // Parse only files selected by the user. Never send archive metadata, tool
 // calls, deleted issues, or non-message records to the embedding service.
-export function sample(name: string, text: string): string[] {
-  if (/\.(txt|md)$/i.test(name)) return [text];
+export type Document = { Title: string; Text: string };
+
+export function sample(name: string, text: string): Document[] {
+  if (/\.(txt|md)$/i.test(name)) return [{ Title: name, Text: text }];
   const rows = text
     .split(/\r?\n/)
     .filter((line) => line.trim())
@@ -13,7 +15,10 @@ export function sample(name: string, text: string): string[] {
       );
     return rows
       .filter((r) => r.kind === "issue" && !r.data.deleted_at)
-      .map((r) => [r.data.title, r.data.body].join("\n\n"));
+      .map((r) => ({
+        Title: r.data.title,
+        Text: [r.data.title, r.data.body].join("\n\n"),
+      }));
   }
   const last = rows.at(-1);
   if (
@@ -21,7 +26,7 @@ export function sample(name: string, text: string): string[] {
     last.messages !== rows.filter((row) => row.type === "message").length
   )
     throw Error("Incomplete AgentsView session. Export it again.");
-  const docs: string[] = [];
+  const docs: Document[] = [];
   let previous = "";
   const bytes = new TextEncoder();
   for (let i = 1; i < rows.length - 1; i++) {
@@ -49,8 +54,8 @@ export function sample(name: string, text: string): string[] {
       throw Error("Incomplete message text in AgentsView export.");
     if (!body.trim()) continue;
     if (item.role === "assistant" && previous === item.role)
-      docs[docs.length - 1] += "\n\n" + body;
-    else docs.push(body);
+      docs[docs.length - 1].Text += "\n\n" + body;
+    else docs.push({ Title: name, Text: body });
     previous = item.role;
   }
   return docs;

@@ -13,62 +13,66 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
-func TestCompare(t *testing.T) {
-	req := Request{
-		Model: embedlocal.TextModel, Query: "puppy", Relevant: []int{1},
-		Documents: []string{"A puppy toy", strings.Repeat("bark ", 235) + "hound", "Mouse"},
-	}
-	encode := func(ctx context.Context, texts []string) ([][]float32, int, error) {
+func TestTrialSearch(t *testing.T) {
+	// "hound" is the meaning match in document 1's second chunk. Document 0
+	// matches the word.
+	docs := []Document{{"toys", "A puppy toy"}, {"dogs", strings.Repeat("bark ", 235) + "hound"}, {"mice", "Mouse"}}
+	encode := func(_ context.Context, texts []string) ([][]float32, int, error) {
 		var vs [][]float32
 		for _, text := range texts {
-			if text == "search_query: puppy" || strings.Contains(text, "hound") {
-				vs = append(vs, []float32{1, 0})
+			v := []float32{0, 1}
+			if strings.HasPrefix(text, "search_query: ") || strings.Contains(text, "hound") {
+				v = []float32{1, 0}
 			} else {
-				assert.True(t, strings.HasPrefix(text, "search_document: "))
-				vs = append(vs, []float32{0, 1})
+				assert.True(t, strings.HasPrefix(text, "search_document: "), "missing prompt: %q", text)
 			}
+			vs = append(vs, v)
 		}
 		return vs, len(texts), nil
 	}
-	r, err := Run(t.Context(), req, encode)
+	trial, err := NewTrial(t.Context(), docs)
 	require.NoError(t, err)
-	assert.Greater(t, r.Chunks, len(req.Documents))
-	assert.Equal(t, r.Chunks, r.Tokens)
-	assert.Equal(t, int64(8*r.Chunks), r.VectorBytes)
-	require.Len(t, r.Comparisons, 1)
-	c := r.Comparisons[0]
-	assert.Equal(t, []int{0}, c.Keyword.Hits)
-	assert.Equal(t, []int{1, 0, 2}, c.Vector.Hits)
-	assert.Equal(t, []int{0, 1, 2}, c.Hybrid.Hits)
-	assert.Equal(t, 0., *c.Keyword.NDCG)
-	assert.Equal(t, 1., *c.Vector.NDCG)
-	assert.InDelta(t, 0.63093, *c.Hybrid.NDCG, 0.00001)
-	req.Relevant = nil
-	r, err = Run(t.Context(), req, encode)
+	defer func() { require.NoError(t, trial.Close()) }()
+	_, err = trial.Search(t.Context(), embedlocal.TextModel, "puppy", encode)
+	require.Error(t, err, "search before indexing")
+
+	index, err := trial.Index(t.Context(), IndexRequest{Model: embedlocal.TextModel, QueryPrefix: "ignored for built-in models"}, encode)
 	require.NoError(t, err)
-	assert.Nil(t, r.Comparisons[0].Vector.NDCG)
+	assert.Equal(t, 2, index.Dimensions)
+	assert.Greater(t, index.Chunks, len(docs))
+	assert.Equal(t, index.Chunks, index.Tokens, "the warm-up query is not part of the index")
+
+	found, err := trial.Search(t.Context(), embedlocal.TextModel, "puppy", encode)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0, 1, 2}, found.Hits, "a keyword and vector match beats either alone")
+	found, err = trial.Search(t.Context(), embedlocal.TextModel, `canine" OR (`, encode)
+	require.NoError(t, err, "query text is never FTS syntax")
+	assert.Equal(t, 1, found.Hits[0], "a document ranks by its best chunk")
+	_, err = trial.Search(t.Context(), embedlocal.TextModel, "  ", encode)
+	require.Error(t, err)
 }
 
-func TestRankingCutoff(t *testing.T) {
-	r := rank([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, []int{0, 10})
-	assert.Len(t, r.Hits, 10)
-	assert.InDelta(t, 0.613147, *r.NDCG, 0.00001)
-}
-
-func TestRejectInvalidTrial(t *testing.T) {
-	for _, req := range []Request{
-		{Query: "unpaired"}, {Documents: []string{"a", "b"}, Query: "a", Relevant: []int{2}},
-		{Documents: []string{"a", ""}, Query: "a"}, {Documents: make([]string, 257), Query: "a"},
+func TestTrialRejectsUnusableInput(t *testing.T) {
+	for name, docs := range map[string][]Document{
+		"one document":   {{"a", "a"}},
+		"empty document": {{"a", "a"}, {"b", ""}},
+		"too many":       make([]Document, maxDocuments+1),
+		"too long":       {{"a", strings.Repeat("word ", 250_000)}, {"b", "b"}},
 	} {
-		_, err := Run(t.Context(), req, nil)
-		require.Error(t, err)
+		t.Run(name, func(t *testing.T) {
+			_, err := NewTrial(t.Context(), docs)
+			require.Error(t, err)
+		})
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := Run(ctx, Request{}, nil)
-	require.ErrorIs(t, err, context.Canceled)
-	_, err = Run(t.Context(), Request{}, func(context.Context, []string) ([][]float32, int, error) { return nil, 0, nil })
-	require.ErrorContains(t, err, "warm-up")
+	trial, err := NewTrial(t.Context(), []Document{{"a", "a"}, {"b", "b"}})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, trial.Close()) }()
+	_, err = trial.Index(t.Context(), IndexRequest{Model: "m"}, func(_ context.Context, texts []string) ([][]float32, int, error) {
+		return [][]float32{{1}}, 1, nil
+	})
+	require.ErrorContains(t, err, "incomplete batch")
+	_, err = trial.Search(t.Context(), "m", "a", nil)
+	require.Error(t, err, "a failed index must not be searchable")
 }
 
 func TestHistoryRestart(t *testing.T) {
@@ -111,7 +115,7 @@ func TestUnreadableHistoryKeepsServing(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "activity.sqlite"), []byte("broken"), 0600))
 	h, err := Open(t.Context(), dir)
 	require.NoError(t, err)
-	h.Record(t.Context(), "benchmark", "unknown", Usage{Inputs: 2})
+	h.Record(t.Context(), "trial", "unknown", Usage{Inputs: 2})
 	s := h.Snapshot()
 	assert.Contains(t, s.Warning, "in memory only")
 	assert.NotEmpty(t, s.Hours)

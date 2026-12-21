@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,12 +23,20 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// trialIdle bounds how long an abandoned sample stays in memory.
+const trialIdle = 30 * time.Minute
+
 type dashboard struct {
 	history   *lab.History
 	handler   *handler
 	admission *requestAdmission
 	library   string
-	run       sync.Mutex
+
+	// run lets one trial request in at a time and guards the fields below.
+	run    sync.Mutex
+	trial  *lab.Trial
+	paths  map[string]string
+	expire *time.Timer
 }
 
 func (d *dashboard) activity() lab.Activity {
@@ -57,62 +69,170 @@ func traceRequest(r *http.Request) (*http.Request, trace.Span) {
 	return r.WithContext(ctx), span
 }
 
-type sampleRequest struct{}
+type trialRequest struct {
+	// AgentsView samples the local daemon instead of using Documents.
+	AgentsView bool
+	Documents  []lab.Document
+}
+type trialSample struct{ Documents []lab.Document }
+type searchRequest struct{ Query string }
 
-func agentsViewSample(w http.ResponseWriter, r *http.Request) {
+// readTrial decodes a JSON body and reports whether the handler may continue.
+func readTrial(w http.ResponseWriter, r *http.Request, in any) bool {
 	if !requireJSONContentType(w, r) {
-		return
+		return false
 	}
-	var req *sampleRequest
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1024), &req, json.RejectUnknownMembers(true)); err != nil || req == nil {
-		http.Error(w, "expected an empty JSON object", http.StatusBadRequest)
-		return
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 4<<20), in, json.RejectUnknownMembers(true)); err != nil {
+		http.Error(w, "expected a trial request up to 4 MiB", http.StatusBadRequest)
+		return false
 	}
-	docs, err := agentsview.Sample(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusFailedDependency)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.MarshalWrite(w, docs)
+	return true
 }
 
-func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
-	completed := false
-	defer func() {
-		if !completed {
-			trace.SpanFromContext(r.Context()).SetStatus(codes.Error, "comparison failed")
-		}
-	}()
-	if !requireJSONContentType(w, r) {
-		return
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.MarshalWrite(w, v)
+}
+
+// drop forgets the sample. The caller holds run.
+func (d *dashboard) drop() {
+	if d.trial != nil {
+		_ = d.trial.Close()
+		d.expire.Stop()
 	}
+	d.trial, d.paths = nil, nil
+}
+
+func (d *dashboard) dropIdle() {
+	d.run.Lock()
+	defer d.run.Unlock()
+	d.drop()
+}
+
+// serveTrial handles the blind test: load a sample, index it with each model,
+// then search it. The sample and its vectors stay in this process.
+func (d *dashboard) serveTrial(w http.ResponseWriter, r *http.Request) {
 	if !d.run.TryLock() {
-		http.Error(w, "a comparison is already running", http.StatusConflict)
+		http.Error(w, "another blind test is busy, try again when it finishes", http.StatusConflict)
 		return
 	}
 	defer d.run.Unlock()
-	var req lab.Request
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 4<<20), &req, json.RejectUnknownMembers(true)); err != nil {
-		http.Error(w, "expected a comparison request up to 4 MiB", http.StatusBadRequest)
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(31 * time.Minute))
+	if r.URL.Path == "/api/trial" {
+		d.startTrial(ctx, w, r)
+		return
+	}
+	if d.trial == nil {
+		http.Error(w, "the blind test expired, start it again", http.StatusGone)
+		return
+	}
+	d.expire.Reset(trialIdle)
+	if r.URL.Path == "/api/trial/index" {
+		d.indexTrial(ctx, w, r)
+		return
+	}
+	d.searchTrial(ctx, w, r)
+}
+
+func (d *dashboard) startTrial(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	var req trialRequest
+	if !readTrial(w, r, &req) {
+		return
+	}
+	d.drop()
+	if req.AgentsView {
+		docs, err := agentsview.Sample(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusFailedDependency)
+			return
+		}
+		req.Documents = docs
+	}
+	trial, err := lab.NewTrial(ctx, req.Documents)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	d.trial, d.paths = trial, map[string]string{}
+	d.expire = time.AfterFunc(trialIdle, d.dropIdle)
+	writeJSON(w, trialSample{trial.Documents})
+}
+
+func (d *dashboard) indexTrial(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	var req lab.IndexRequest
+	if !readTrial(w, r, &req) {
+		return
+	}
 	if strings.TrimSpace(req.Model) == "" {
 		http.Error(w, "choose a model", http.StatusBadRequest)
 		return
 	}
-	// Resolve once, then run the exact local file to prevent a cache miss from
-	// turning an offline trial into an unexpected download.
+	// Resolve once, then run that file, so a cache miss cannot turn into a
+	// download the person did not approve.
 	path, err := ResolveModel(ctx, d.library, req.Model, !req.Download)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("resolve model (downloads enabled: %t): %v", req.Download, err), http.StatusFailedDependency)
+		http.Error(w, fmt.Sprintf("load %s: %v", req.Model, err), http.StatusFailedDependency)
 		return
 	}
-	finish := d.history.Measure(ctx)
-	result, err := lab.Run(ctx, req, func(ctx context.Context, texts []string) ([][]float32, int, error) {
+	if m, ok := d.handler.engine.(*models); ok {
+		// Hold the model so another app cannot evict it mid-measurement.
+		release, err := m.hold(ctx, path)
+		if err != nil {
+			d.trialError(w, r, err)
+			return
+		}
+		defer release()
+	}
+	index, err := d.trial.Index(ctx, req, d.encode(req.Model, path))
+	if err != nil {
+		d.trialError(w, r, err)
+		return
+	}
+	if m, ok := d.handler.engine.(*models); ok {
+		m.slotsMu.Lock()
+		if s := m.textSlots[canonicalTextSlotKey(path)]; s != nil && s.model != nil {
+			index.Device = device(s.model)
+		}
+		m.slotsMu.Unlock()
+	}
+	d.paths[req.Model] = path
+	writeJSON(w, index)
+}
+
+func (d *dashboard) searchTrial(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	var req searchRequest
+	if !readTrial(w, r, &req) {
+		return
+	}
+	if len(d.paths) == 0 {
+		http.Error(w, "index a model before searching", http.StatusBadRequest)
+		return
+	}
+	findings := []lab.Finding{}
+	for _, model := range slices.Sorted(maps.Keys(d.paths)) {
+		found, err := d.trial.Search(ctx, model, req.Query, d.encode(model, d.paths[model]))
+		if err != nil {
+			d.trialError(w, r, err)
+			return
+		}
+		findings = append(findings, found)
+	}
+	writeJSON(w, findings)
+}
+
+func (d *dashboard) trialError(w http.ResponseWriter, r *http.Request, err error) {
+	trace.SpanFromContext(r.Context()).SetStatus(codes.Error, "trial failed")
+	if !writeLimitError(w, r, err) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
+}
+
+// encode counts trial work like any other client, so limits and the usage
+// history both see it.
+func (d *dashboard) encode(model, path string) lab.Encode {
+	return func(ctx context.Context, texts []string) ([][]float32, int, error) {
 		ctx, span := otel.Tracer(lab.Scope).Start(ctx, "kennembed.encode")
 		defer span.End()
 		work, err := d.admission.begin()
@@ -121,9 +241,9 @@ func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
 			return nil, 0, err
 		}
 		defer work.release()
+		work.model = model
 		start := time.Now()
-		work.model = req.Model
-		defer func() { d.record(ctx, "benchmark", work, start) }()
+		defer func() { d.record(ctx, "trial", work, start) }()
 		ctx = context.WithValue(ctx, reservationKey{}, work)
 		if err := reserve(ctx, len(texts), 0); err != nil {
 			d.admission.reject(err)
@@ -133,26 +253,9 @@ func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, 0, err
 		}
-		work.output(req.Model, vs)
+		work.output(model, vs)
 		return vs, int(work.usage.Tokens), nil
-	})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
 	}
-	finish(&result)
-	if stat, e := os.Stat(path); e == nil {
-		result.ModelBytes = stat.Size()
-	}
-	if m, ok := d.handler.engine.(*models); ok {
-		m.slotsMu.Lock()
-		if s := m.textSlots[canonicalTextSlotKey(path)]; !m.closed && s != nil && s.model != nil {
-			result.Device = device(s.model)
-		}
-		m.slotsMu.Unlock()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	completed = json.MarshalWrite(w, result) == nil
 }
 
 func (r *reservation) output(model string, vs [][]float32) {
@@ -201,4 +304,44 @@ func (d *dashboard) models(ctx context.Context) []modelInfo {
 		out = append(out, v)
 	}
 	return out
+}
+
+// setupInfo is what the chooser needs to know before anyone picks a model.
+type setupInfo struct {
+	// Hardware is the published benchmark machine closest to this one.
+	Hardware string
+	// AgentsView is null when no local daemon answers.
+	AgentsView *currentIndex
+}
+
+type currentIndex struct {
+	agentsview.Setup
+	// Reference runs the same model here, or is empty when Kennembed cannot
+	// reach its weights.
+	Reference string
+}
+
+func (d *dashboard) setup(ctx context.Context) setupInfo {
+	out := setupInfo{Hardware: embedlocal.HardwareCPU}
+	if runtime.GOOS == "darwin" {
+		out.Hardware = embedlocal.HardwareM4
+	} else if m, ok := d.handler.engine.(*models); ok && len(m.env.probe.NVIDIA.Devices)+len(m.env.probe.Vendors) > 0 {
+		out.Hardware = embedlocal.HardwareA4000
+	}
+	if current, err := agentsview.Current(ctx); err == nil && current.Model != "" {
+		out.AgentsView = &currentIndex{Setup: current, Reference: localReference(current)}
+	}
+	return out
+}
+
+// localReference names AgentsView's model the way ResolveModel expects it.
+func localReference(s agentsview.Setup) string {
+	if s.Endpoint == "" {
+		return s.Model
+	}
+	u, err := url.Parse(s.Endpoint)
+	if err != nil || !isLoopbackOrigin(u.Scheme+"://"+u.Host) || u.Port() != "11434" {
+		return ""
+	}
+	return "ollama:" + s.Model
 }

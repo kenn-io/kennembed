@@ -57,7 +57,6 @@ type History struct {
 	db      *sql.DB
 	hours   []Hour
 	dirty   map[int64]bool
-	gpuTime time.Duration
 	current Resources
 	warning string
 	process *process.Process
@@ -137,7 +136,7 @@ func (h *History) bucket() *Hour {
 
 func (h *History) Record(ctx context.Context, app, model string, u Usage) {
 	switch app {
-	case "agentsview", "docbank", "kata", "msgvault", "benchmark", "forge":
+	case "agentsview", "docbank", "kata", "msgvault", "trial", "forge":
 	default:
 		app = "other"
 	}
@@ -170,7 +169,6 @@ func (h *History) GPUTime(d time.Duration) {
 	h.metrics.batch(d)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.gpuTime += d
 	h.bucket().GPUTimeMS += float64(d) / 1e6
 }
 
@@ -206,24 +204,6 @@ func (h *History) sample(ctx context.Context) Resources {
 		}
 	}
 	return r
-}
-
-// Measure samples the entire process and device. Concurrent client traffic
-// contributes to these deltas as well as to the hourly history.
-func (h *History) Measure(ctx context.Context) func(*Result) {
-	before := h.sample(ctx)
-	h.mu.Lock()
-	gpu := h.gpuTime
-	h.mu.Unlock()
-	return func(r *Result) {
-		after := h.sample(ctx)
-		h.mu.Lock()
-		r.GPUTimeMS = float64(h.gpuTime-gpu) / 1e6
-		h.mu.Unlock()
-		r.CPUSeconds = max(0, after.CPUSeconds-before.CPUSeconds)
-		r.RSS = after.RSS
-		r.VRAM = after.VRAM
-	}
 }
 
 func (h *History) tick(ctx context.Context) {

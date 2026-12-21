@@ -280,6 +280,29 @@ func TestResidentModelEviction(t *testing.T) {
 	}
 }
 
+func TestHeldModelIsNotEvicted(t *testing.T) {
+	m := openTestModels(t)
+	defer func() { require.NoError(t, m.Close()) }()
+	m.maxResident = 1
+	var events []string
+	m.openText = func(_ context.Context, _, _, name string) (*model, error) {
+		events = append(events, "open "+name)
+		return newModel(&closeCounter{record: func(string) { events = append(events, "close "+name) }}), nil
+	}
+	release, err := m.hold(t.Context(), "org/a")
+	require.NoError(t, err)
+	_, err = m.textModelFor(t.Context(), "org/a")
+	require.NoError(t, err)
+	_, err = m.hold(t.Context(), "org/b")
+	require.ErrorIs(t, err, errBusy)
+	assert.Equal(t, []string{"open org/a"}, events)
+	release()
+	release, err = m.hold(t.Context(), "org/b")
+	require.NoError(t, err)
+	defer release()
+	assert.Equal(t, []string{"open org/a", "close org/a"}, events)
+}
+
 func TestCanceledLoadReleasesCapacity(t *testing.T) {
 	m := openTestModels(t)
 	defer func() { require.NoError(t, m.Close()) }()

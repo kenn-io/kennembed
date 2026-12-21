@@ -167,284 +167,6 @@
         }
       }
     },
-    "/api/benchmark": {
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "Model": {
-                    "type": "string"
-                  },
-                  "Documents": {
-                    "type": [
-                      "null",
-                      "array"
-                    ],
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "Query": {
-                    "type": "string"
-                  },
-                  "Relevant": {
-                    "type": [
-                      "null",
-                      "array"
-                    ],
-                    "items": {
-                      "type": "integer"
-                    }
-                  },
-                  "Download": {
-                    "type": "boolean"
-                  },
-                  "QueryPrefix": {
-                    "type": "string"
-                  },
-                  "DocumentPrefix": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "Model"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "CPUSeconds": {
-                      "type": "number"
-                    },
-                    "GPUTimeMS": {
-                      "type": "number"
-                    },
-                    "RSS": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "VRAM": {
-                      "type": [
-                        "null",
-                        "integer"
-                      ],
-                      "minimum": 0
-                    },
-                    "ModelBytes": {
-                      "type": "integer"
-                    },
-                    "Model": {
-                      "type": "string"
-                    },
-                    "Device": {
-                      "type": "string"
-                    },
-                    "Documents": {
-                      "type": [
-                        "null",
-                        "array"
-                      ],
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "Comparisons": {
-                      "type": [
-                        "null",
-                        "array"
-                      ],
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "Question": {
-                            "type": "string"
-                          },
-                          "Relevant": {
-                            "type": [
-                              "null",
-                              "array"
-                            ],
-                            "items": {
-                              "type": "integer"
-                            }
-                          },
-                          "Keyword": {
-                            "type": "object",
-                            "properties": {
-                              "Hits": {
-                                "type": [
-                                  "null",
-                                  "array"
-                                ],
-                                "items": {
-                                  "type": "integer"
-                                }
-                              },
-                              "NDCG": {
-                                "type": [
-                                  "null",
-                                  "number"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "Hits",
-                              "NDCG"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "Vector": {
-                            "type": "object",
-                            "properties": {
-                              "Hits": {
-                                "type": [
-                                  "null",
-                                  "array"
-                                ],
-                                "items": {
-                                  "type": "integer"
-                                }
-                              },
-                              "NDCG": {
-                                "type": [
-                                  "null",
-                                  "number"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "Hits",
-                              "NDCG"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "Hybrid": {
-                            "type": "object",
-                            "properties": {
-                              "Hits": {
-                                "type": [
-                                  "null",
-                                  "array"
-                                ],
-                                "items": {
-                                  "type": "integer"
-                                }
-                              },
-                              "NDCG": {
-                                "type": [
-                                  "null",
-                                  "number"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "Hits",
-                              "NDCG"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": [
-                          "Question",
-                          "Relevant",
-                          "Keyword",
-                          "Vector",
-                          "Hybrid"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "Chunks": {
-                      "type": "integer"
-                    },
-                    "Dimensions": {
-                      "type": "integer"
-                    },
-                    "Tokens": {
-                      "type": "integer"
-                    },
-                    "LoadMS": {
-                      "type": "number"
-                    },
-                    "IndexMS": {
-                      "type": "number"
-                    },
-                    "QueryMS": {
-                      "type": "number"
-                    },
-                    "VectorBytes": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "CPUSeconds",
-                    "GPUTimeMS",
-                    "RSS",
-                    "VRAM",
-                    "ModelBytes",
-                    "Model",
-                    "Device",
-                    "Documents",
-                    "Comparisons",
-                    "Chunks",
-                    "Dimensions",
-                    "Tokens",
-                    "LoadMS",
-                    "IndexMS",
-                    "QueryMS",
-                    "VectorBytes"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "409": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Comparison already running"
-          },
-          "424": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Model unavailable"
-          },
-          "default": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Request or inference error"
-          }
-        }
-      }
-    },
     "/api/models": {
       "get": {
         "responses": {
@@ -604,13 +326,97 @@
         }
       }
     },
-    "/api/samples/agentsview": {
+    "/api/setup": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Hardware": {
+                      "type": "string"
+                    },
+                    "AgentsView": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "Model": {
+                          "type": "string"
+                        },
+                        "Dimensions": {
+                          "type": "integer"
+                        },
+                        "Indexed": {
+                          "type": "integer"
+                        },
+                        "Endpoint": {
+                          "type": "string"
+                        },
+                        "Reference": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "Model",
+                        "Dimensions",
+                        "Indexed",
+                        "Endpoint",
+                        "Reference"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "Hardware",
+                    "AgentsView"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "description": "Success"
+          }
+        }
+      }
+    },
+    "/api/trial": {
       "post": {
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
+                "properties": {
+                  "AgentsView": {
+                    "type": "boolean"
+                  },
+                  "Documents": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "Title": {
+                          "type": "string"
+                        },
+                        "Text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "Title",
+                        "Text"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
                 "additionalProperties": false
               }
             }
@@ -622,14 +428,49 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "Documents": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "Title": {
+                            "type": "string"
+                          },
+                          "Text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "Title",
+                          "Text"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "Documents"
+                  ],
+                  "additionalProperties": false
                 }
               }
             },
             "description": "Success"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Another trial request is running"
           },
           "424": {
             "content": {
@@ -639,7 +480,290 @@
                 }
               }
             },
-            "description": "AgentsView sample unavailable"
+            "description": "AgentsView or the model is unavailable"
+          },
+          "default": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Request or inference error"
+          }
+        }
+      }
+    },
+    "/api/trial/index": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Model": {
+                    "type": "string"
+                  },
+                  "Download": {
+                    "type": "boolean"
+                  },
+                  "QueryPrefix": {
+                    "type": "string"
+                  },
+                  "DocumentPrefix": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "Model"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Model": {
+                      "type": "string"
+                    },
+                    "Device": {
+                      "type": "string"
+                    },
+                    "Chunks": {
+                      "type": "integer"
+                    },
+                    "Dimensions": {
+                      "type": "integer"
+                    },
+                    "Tokens": {
+                      "type": "integer"
+                    },
+                    "LoadMS": {
+                      "type": "number"
+                    },
+                    "IndexMS": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "Model",
+                    "Device",
+                    "Chunks",
+                    "Dimensions",
+                    "Tokens",
+                    "LoadMS",
+                    "IndexMS"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Another trial request is running"
+          },
+          "410": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The sample expired"
+          },
+          "413": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Request exceeds a size or work limit"
+          },
+          "424": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "AgentsView or the model is unavailable"
+          },
+          "429": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server at capacity",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "Server": {
+                "schema": {
+                  "enum": [
+                    "kennembed"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Request or inference error"
+          }
+        }
+      }
+    },
+    "/api/trial/search": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Query": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "Query"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "Model": {
+                        "type": "string"
+                      },
+                      "Hits": {
+                        "type": [
+                          "null",
+                          "array"
+                        ],
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "QueryMS": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "Model",
+                      "Hits",
+                      "QueryMS"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Another trial request is running"
+          },
+          "410": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The sample expired"
+          },
+          "413": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Request exceeds a size or work limit"
+          },
+          "429": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server at capacity",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "Server": {
+                "schema": {
+                  "enum": [
+                    "kennembed"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

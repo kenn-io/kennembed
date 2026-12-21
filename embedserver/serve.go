@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kennembed/internal/lab"
@@ -112,6 +113,12 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		}
 		opts.Library = filepath.Join(filepath.Dir(executable), embedassets.LibraryName())
 	}
+	// Closed last, after requests and native batches have recorded their usage.
+	history, err := lab.Open(ctx, opts.DataDir)
+	if err != nil {
+		return fmt.Errorf("open embedding activity: %w", err)
+	}
+	defer func() { err = errors.Join(err, history.Close()) }()
 	if _, err := fmt.Fprintln(os.Stderr, "Starting local embeddings server..."); err != nil {
 		return err
 	}
@@ -150,19 +157,23 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	embeddings.pairs = opts.pairs
 	kitHandler := localModelHandler(local)
-	history, err := lab.Open(ctx, opts.DataDir)
-	if err != nil {
-		return fmt.Errorf("open embedding activity: %w", err)
-	}
-	defer func() { err = errors.Join(err, history.Close()) }()
 	if m, ok := engine.(*models); ok {
 		m.history = history
 	}
 	dash := dashboard{history: history, handler: embeddings, admission: admission, library: opts.Library}
+	defer dash.dropIdle()
 	ui := web.Handler()
+	// Handlers hold active for reading. Shutdown takes it for writing, which
+	// waits for them to record their usage and turns new ones away.
+	var active sync.RWMutex
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !active.TryRLock() {
+				http.Error(w, "server is stopping", http.StatusServiceUnavailable)
+				return
+			}
+			defer active.RUnlock()
 			if !allowLoopbackRequest(w, r, ep) {
 				return
 			}
@@ -188,36 +199,33 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				return
 			}
 			switch r.URL.Path {
-			case "/api/activity", "/api/models", "/api/benchmark", "/api/samples/agentsview":
+			case "/api/activity", "/api/models", "/api/setup", "/api/trial", "/api/trial/index", "/api/trial/search":
 				w.Header().Set("Cache-Control", "no-store")
 				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
 					http.Error(w, "same origin required", http.StatusForbidden)
 					return
 				}
-				if r.URL.Path == "/api/benchmark" || r.URL.Path == "/api/samples/agentsview" {
-					if r.Method != http.MethodPost {
-						http.Error(w, "POST required", http.StatusMethodNotAllowed)
-						return
-					}
-					if r.URL.Path == "/api/samples/agentsview" {
-						agentsViewSample(w, r)
-						return
-					}
+				method, trial := http.MethodGet, strings.HasPrefix(r.URL.Path, "/api/trial")
+				if trial {
+					method = http.MethodPost
+				}
+				if r.Method != method {
+					w.Header().Set("Allow", method)
+					http.Error(w, method+" required", http.StatusMethodNotAllowed)
+					return
+				}
+				switch {
+				case trial:
 					traced, span := traceRequest(r)
 					defer span.End()
-					dash.compare(w, traced)
-					return
+					dash.serveTrial(w, traced)
+				case r.URL.Path == "/api/models":
+					writeJSON(w, dash.models(r.Context()))
+				case r.URL.Path == "/api/setup":
+					writeJSON(w, dash.setup(r.Context()))
+				default:
+					writeJSON(w, dash.activity())
 				}
-				if r.Method != http.MethodGet {
-					http.Error(w, "GET required", http.StatusMethodNotAllowed)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				if r.URL.Path == "/api/models" {
-					_ = json.MarshalWrite(w, dash.models(r.Context()))
-					return
-				}
-				_ = json.MarshalWrite(w, dash.activity())
 			case "/api/ping":
 				if r.Method != http.MethodGet {
 					w.Header().Set("Allow", http.MethodGet)
@@ -278,6 +286,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		err = nil
 	}
 	err = errors.Join(err, <-shutdown)
+	active.Lock()
 	// Drain decoded previews and synchronous native calls before closing models,
 	// even after Close has interrupted their HTTP connections. Hold both gates
 	// through cleanup.

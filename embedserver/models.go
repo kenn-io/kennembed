@@ -205,6 +205,16 @@ func (m *models) getOrCreateTextSlot(ctx context.Context, key string) (*textSlot
 	return slot, nil
 }
 
+// hold keeps a model loaded until release, so other clients cannot evict it
+// between the batches of one measurement.
+func (m *models) hold(ctx context.Context, name string) (release func(), err error) {
+	r := &reservation{}
+	if _, err := m.getOrCreateTextSlot(context.WithValue(ctx, reservationKey{}, r), canonicalTextSlotKey(name)); err != nil {
+		return nil, err
+	}
+	return r.releaseModel, nil
+}
+
 func (s *textSlot) close() error {
 	s.lock <- struct{}{}
 	defer func() { <-s.lock }()

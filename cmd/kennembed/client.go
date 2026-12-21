@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,7 +15,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kennembed/embedserver"
-	"go.kenn.io/kennembed/internal/agentsview"
 	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -45,7 +42,7 @@ func clientCommand(cmd *cobra.Command, opts embedserver.Options, action string, 
 	base := strings.TrimSuffix(endpoint, "/v1")
 	if action == "web" {
 		var activity lab.Activity
-		if err := fetch(ctx, base+"/api/activity", nil, &activity); err != nil {
+		if err := fetch(ctx, base+"/api/activity", &activity); err != nil {
 			return err
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), base+"/")
@@ -53,75 +50,29 @@ func clientCommand(cmd *cobra.Command, opts embedserver.Options, action string, 
 	}
 	if action == "tui" {
 		var models []modelRow
-		if err := fetch(ctx, base+"/api/models", nil, &models); err != nil {
+		if err := fetch(ctx, base+"/api/models", &models); err != nil {
 			return err
 		}
 		_, err := tea.NewProgram(terminal{ctx: ctx, base: base, models: models}, tea.WithContext(ctx), tea.WithOutput(cmd.OutOrStdout())).Run()
 		return err
 	}
-	var body *lab.Request
 	path := "/api/activity"
 	if action == "models" {
 		path = "/api/models"
 	}
-	if action == "benchmark" {
-		path = "/api/benchmark"
-		if opts.DefaultModel == "" {
-			return errors.New("choose a model with --model")
-		}
-		in := lab.Request{}
-		if live, _ := cmd.Flags().GetBool("agentsview"); live {
-			in.Query, _ = cmd.Flags().GetString("query")
-			if strings.TrimSpace(in.Query) == "" || len(in.Query) > 4096 {
-				return errors.New("provide a nonempty --query up to 4096 bytes")
-			}
-			in.Documents, err = agentsview.Sample(ctx)
-			if err != nil {
-				return err
-			}
-		} else if file, _ := cmd.Flags().GetString("corpus"); file != "" {
-			f, err := os.Open(file)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			if err := json.UnmarshalRead(io.LimitReader(f, (4<<20)+1), &in, json.RejectUnknownMembers(true)); err != nil {
-				return err
-			}
-			if len(in.Documents) == 0 {
-				return errors.New("corpus requires Documents")
-			}
-		}
-		in.Model = opts.DefaultModel
-		in.Download, _ = cmd.Flags().GetBool("download")
-		body = &in
-	}
 	var answer any
-	if err := fetch(ctx, base+path, body, &answer); err != nil {
+	if err := fetch(ctx, base+path, &answer); err != nil {
 		return err
 	}
 	return json.MarshalWrite(cmd.OutOrStdout(), answer)
 }
 
-func fetch(ctx context.Context, url string, in *lab.Request, out any) error {
-	method := http.MethodGet
-	var body io.Reader
-	timeout := 30 * time.Second
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(b)
-		method = http.MethodPost
-		timeout = 31 * time.Minute
-	}
-	r, err := http.NewRequestWithContext(ctx, method, url, body)
+func fetch(ctx context.Context, url string, out any) error {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	r.Header.Set("Content-Type", "application/json")
-	c := http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := c.Do(r)
 	if err != nil {
 		return err
@@ -141,23 +92,19 @@ type terminal struct {
 	ctx      context.Context
 	base     string
 	models   []modelRow
-	current  int
 	activity lab.Activity
-	result   string
 	failure  error
-	busy     bool
 }
 type refreshed struct {
 	a   lab.Activity
 	err error
 }
-type completed string
 type refresh struct{}
 
 func (m terminal) Init() tea.Cmd {
 	return func() tea.Msg {
 		var a lab.Activity
-		err := fetch(m.ctx, m.base+"/api/activity", nil, &a)
+		err := fetch(m.ctx, m.base+"/api/activity", &a)
 		return refreshed{a, err}
 	}
 }
@@ -169,41 +116,9 @@ func (m terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activity = v.a
 		m.failure = v.err
 		return m, tea.Tick(2*time.Second, func(time.Time) tea.Msg { return refresh{} })
-	case completed:
-		m.busy = false
-		m.result = string(v)
 	case tea.KeyPressMsg:
-		switch v.String() {
-		case "q", "ctrl+c":
+		if k := v.String(); k == "q" || k == "ctrl+c" {
 			return m, tea.Quit
-		case "up", "k":
-			m.current = max(0, m.current-1)
-		case "down", "j":
-			m.current = min(len(m.models)-1, m.current+1)
-		case "enter":
-			if m.busy || len(m.models) == 0 {
-				return m, nil
-			}
-			model := m.models[m.current]
-			if !model.Cached {
-				m.result = "Model missing. Download it in the web UI first."
-				return m, nil
-			}
-			m.busy = true
-			m.result = "Running Kit guide trial…"
-			return m, func() tea.Msg {
-				var out lab.Result
-				if err := fetch(m.ctx, m.base+"/api/benchmark", &lab.Request{Model: model.Name}, &out); err != nil {
-					return completed(err.Error())
-				}
-				var score float64
-				for _, q := range out.Comparisons {
-					if q.Vector.NDCG != nil {
-						score += *q.Vector.NDCG
-					}
-				}
-				return completed(fmt.Sprintf("%s   vector nDCG@10 %.3f   %.1f chunks/s   query %.1f ms", model.Title, score/float64(len(out.Comparisons)), 1000*float64(out.Chunks)/out.IndexMS, out.QueryMS))
-			}
 		}
 	}
 	return m, nil
@@ -246,18 +161,14 @@ func (m terminal) View() tea.View {
 		}
 	}
 	fmt.Fprintf(&b, "\nLast 24 hourly buckets    %d vectors    %d tokens    %d failed\n\n", n, tokens, fail)
-	for i, v := range m.models {
-		cursor := " "
-		if i == m.current {
-			cursor = ">"
-		}
+	for _, v := range m.models {
 		state := "missing"
 		if v.Cached {
 			state = "ready"
 		}
-		fmt.Fprintf(&b, "%s %-25s %5d dims %7.0f MB  %s\n", cursor, plain(v.Title), v.Dimensions, float64(v.DownloadBytes)/1e6, state)
+		fmt.Fprintf(&b, "%-25s %5d dims %7.0f MB  %s\n", plain(v.Title), v.Dimensions, float64(v.DownloadBytes)/1e6, state)
 	}
-	fmt.Fprintf(&b, "\n%s\n\n↑/↓ select   enter run trial   q quit", plain(m.result))
+	fmt.Fprintf(&b, "\nCompare models at %s   q quit", m.base)
 	view := tea.NewView(b.String())
 	view.AltScreen = true
 	return view
