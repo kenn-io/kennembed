@@ -7,6 +7,7 @@ export type CatalogModel = {
 };
 export type Setup = {
   Hardware: string;
+  Memory: number;
   AgentsView: {
     Model: string;
     Dimensions: number;

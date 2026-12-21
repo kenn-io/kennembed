@@ -338,6 +338,10 @@
                     "Hardware": {
                       "type": "string"
                     },
+                    "Memory": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
                     "AgentsView": {
                       "type": [
                         "null",
@@ -372,6 +376,7 @@
                   },
                   "required": [
                     "Hardware",
+                    "Memory",
                     "AgentsView"
                   ],
                   "additionalProperties": false

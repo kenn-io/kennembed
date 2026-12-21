@@ -5,6 +5,7 @@ import {
   apps,
   benchmarks,
   compare,
+  fits,
   identify,
   models,
   suggest,
@@ -17,6 +18,7 @@ const need = (extra: Partial<Need> = {}): Need => ({
   otherLanguages: false,
   machine: 3,
   archive: 50_000,
+  memory: 0,
   ...extra,
 });
 const model = (title: string) => models.find((m) => m.title === title)!;
@@ -33,6 +35,18 @@ test("The suggestion follows language and hardware", () => {
       expect(pick.offered).toBe(true);
       expect(pick.minutes[machine]).not.toBeNull();
     }
+});
+
+test("The suggestion leaves half of this computer's memory free", () => {
+  const gib = 2 ** 30;
+  const scans = (memory: number) => need({ app: "docbank", memory });
+  expect(fits(model("Nemotron 8B"), scans(8 * gib))).toBe(false);
+  expect(fits(model("Nemotron 8B"), scans(16 * gib))).toBe(true);
+  for (const memory of [1, 2, 8, 16]) {
+    const pick = suggest(need({ otherLanguages: true, memory: memory * gib }));
+    expect(pick.english).toBe(false);
+    if (memory > 1) expect(fits(pick, need({ memory: memory * gib }))).toBe(true);
+  }
 });
 
 test("A small quality gap is not a difference", () => {

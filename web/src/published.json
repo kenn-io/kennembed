@@ -9,6 +9,7 @@
   "models": [
     {
       "title": "Nomic Text v1.5",
+      "reason": "The earlier default, English only",
       "name": "nomic-ai/nomic-embed-text-v1.5-GGUF:F16",
       "offered": false,
       "english": true,
@@ -44,6 +45,7 @@
     },
     {
       "title": "Granite 30M",
+      "reason": "Smallest built-in model, English only",
       "name": "bartowski/granite-embedding-30m-english-GGUF:F16",
       "offered": true,
       "english": true,
@@ -79,6 +81,7 @@
     },
     {
       "title": "Arctic Embed XS",
+      "reason": "Close to Granite 30M, not built in",
       "name": "yixuan-chia/snowflake-arctic-embed-xs-GGUF:F16",
       "offered": false,
       "english": true,
@@ -114,6 +117,7 @@
     },
     {
       "title": "EmbeddingGemma 300M",
+      "reason": "Light, reads over 100 languages",
       "name": "ggml-org/embeddinggemma-300M-GGUF:Q8_0",
       "offered": true,
       "english": false,
@@ -149,6 +153,7 @@
     },
     {
       "title": "EmbeddingGemma 2",
+      "reason": "Slower than Gemma 300M, similar scores",
       "name": "ggml-org/embeddinggemma-2-GGUF:Q8_0",
       "offered": false,
       "english": false,
@@ -184,6 +189,7 @@
     },
     {
       "title": "Arctic Embed L v2",
+      "reason": "Best at finding email",
       "name": "hherb/snowflake-arctic-embed-l-v2.0-gguf:Q8_0",
       "offered": false,
       "english": false,
@@ -219,6 +225,7 @@
     },
     {
       "title": "Qwen3 0.6B",
+      "reason": "Slower than Gemma 300M",
       "name": "Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0",
       "offered": false,
       "english": false,
@@ -254,6 +261,7 @@
     },
     {
       "title": "Nemotron 1B",
+      "reason": "Reads long passages whole",
       "name": "W4D/Nemotron-3.5-Embed-1B-GGUF:Q4_K_M",
       "offered": true,
       "english": false,
@@ -289,6 +297,7 @@
     },
     {
       "title": "Qwen3 4B",
+      "reason": "Slower than Nemotron 1B",
       "name": "Qwen/Qwen3-Embedding-4B-GGUF:Q4_K_M",
       "offered": false,
       "english": false,
@@ -324,6 +333,7 @@
     },
     {
       "title": "Nemotron 8B",
+      "reason": "Best scores overall, slowest",
       "name": "maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M",
       "offered": true,
       "english": false,

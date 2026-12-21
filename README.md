@@ -20,6 +20,7 @@ to run, and lets you check the choice on your own searches.
 
 - **The suggestion** is the fastest model built into Kenn apps whose search
   quality is within 0.03 of the best one, which is about 2 lost searches in 60.
+  It skips models that need more than half of this computer's memory.
   It finds a running AgentsView and starts from the model you use now.
 - **The chart** puts quality beside indexing time, index size or memory for ten
   models. Quality comes from [Kit's tests](https://github.com/kenn-io/kit/blob/main/docs/embedding-models.md)

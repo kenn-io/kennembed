@@ -22,6 +22,7 @@
     benchmarks,
     compare,
     duration,
+    fits,
     identify,
     indexBytes,
     keywordQuality,
@@ -37,7 +38,7 @@
   } from "./choice";
   import { switchSteps } from "./switch";
 
-  type Cost = "time" | "index" | "memory";
+  type Cost = "time" | "index" | "memory" | "download";
   const NOTHING = "Nothing yet";
   const scores =
     "https://github.com/kenn-io/kennembed/blob/main/docs/benchmarks.md";
@@ -70,6 +71,8 @@
     otherLanguages,
     machine,
     archive: archives[app],
+    memory:
+      setup && machines[machine] === setup.Hardware ? setup.Memory : 0,
   });
   let work = $derived(workload(need));
   let suggested = $derived(suggest(need));
@@ -80,10 +83,18 @@
   function amount(model: Model, kind: Cost): number | null {
     if (kind === "time") return minutes(model, need);
     if (kind === "memory") return memoryBytes(model, need);
+    if (kind === "download") return here(model) ? 0 : model.download;
     return indexBytes(model.dimensions, need.archive);
   }
-  const show = (value: number | null, kind: Cost) =>
-    value == null ? "Doesn't fit" : kind === "time" ? duration(value) : size(value);
+  function show(value: number | null, kind: Cost): string {
+    if (value == null) return "Doesn't fit";
+    if (kind === "time") return duration(value);
+    return kind === "download" && !value ? "Already here" : size(value);
+  }
+  const here = (model: Model) =>
+    (model === now && nowReference !== undefined) ||
+    catalog.some((m) => m.Name === model.name && m.Cached);
+  const gigabytes = (bytes: number) => `${Math.round(bytes / 2 ** 30)} GB`;
 
   const score = (model: Model) =>
     source === "kenn" ? quality(model, need) : model.general[source];
@@ -110,6 +121,7 @@
         ["Memory while running", "memory"],
       ] as [string, Cost][]
     ).map(([label, kind]) => ({
+      kind,
       label,
       value: show(amount(pick, kind), kind),
       was: now && now !== pick ? show(amount(now, kind), kind) : "",
@@ -216,14 +228,15 @@
         <dt>{fact.label}</dt>
         <dd>{fact.value}</dd>
         {#if fact.was}<dd class="was">{fact.was} with {now?.title}</dd>{/if}
+        {#if fact.kind === "memory" && need.memory}<dd class="was">
+            This computer has {gigabytes(need.memory)}
+          </dd>{/if}
       </div>
     {/each}
     <div>
       <dt>Download</dt>
       <dd>
-        {catalog.find((m) => m.Name === pick.name)?.Cached
-          ? "Already here"
-          : size(pick.download)}
+        {show(amount(pick, "download"), "download")}
       </dd>
       <dd class="was">
         <a href={`https://huggingface.co/${pick.name.split(":")[0]}`}
@@ -261,6 +274,7 @@
           { value: "time", label: "Indexing time" },
           { value: "index", label: "Index size" },
           { value: "memory", label: "Memory" },
+          { value: "download", label: "Download" },
         ]}
         onchange={(value) => (cost = value as Cost)}
       />
@@ -274,7 +288,7 @@
         class="row"
         class:pick={model === pick}
         class:now={model === now}
-        class:unfit={value == null || (otherLanguages && model.english)}
+        class:unfit={!fits(model, need) || (otherLanguages && model.english)}
       >
         <!-- kit-ui-check-ignore: RadioGroup options hold a text label, not chart bars -->
         <input
@@ -296,15 +310,26 @@
           </span>
         </span>
         <span class="name">
-          {model.title}
-          {#if model === now}<Chip size="xs" uppercase={false} tone="warning"
-              >Now</Chip
-            >{/if}
-          {#if model === suggested}<Chip
-              size="xs"
-              uppercase={false}
-              tone="info">Suggested</Chip
-            >{/if}
+          <span class="title">
+            {model.title}
+            {#if model === now}<Chip size="xs" uppercase={false} tone="warning"
+                >Now</Chip
+              >{/if}
+            {#if model === suggested}<Chip
+                size="xs"
+                uppercase={false}
+                tone="info">Suggested</Chip
+              >{/if}
+          </span>
+          <span class="reason">
+            {#if fits(model, need) || !need.memory}
+              {model.reason}
+            {:else}
+              Needs {show(amount(model, "memory"), "memory")} of your {gigabytes(
+                need.memory,
+              )}
+            {/if}
+          </span>
         </span>
         <span class="cost">
           <span class="track">

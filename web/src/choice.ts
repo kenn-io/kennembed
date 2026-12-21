@@ -99,6 +99,9 @@ export type Need = {
   otherLanguages: boolean;
   machine: number;
   archive: number;
+  // Bytes a model may use on this computer. Zero when unknown, or when the
+  // person is looking at another machine's costs.
+  memory: number;
 };
 
 export function workload(need: Need) {
@@ -133,16 +136,25 @@ export const memoryBytes = (model: Model, need: Need) => {
   return mebibytes == null ? null : mebibytes * 1_048_576;
 };
 
+// A search model runs beside everything else on the computer, so it should
+// leave at least half of the memory free.
+export function fits(model: Model, need: Need): boolean {
+  const memory = memoryBytes(model, need);
+  if (memory == null) return false;
+  return !need.memory || memory <= need.memory / 2;
+}
+
 // The fastest model Kenn apps offer whose quality is close to the best of them.
 export function suggest(need: Need): Model {
-  const fits = models.filter(
-    (m) =>
-      m.offered &&
-      minutes(m, need) != null &&
-      !(need.otherLanguages && m.english),
+  const readable = models.filter(
+    (m) => m.offered && !(need.otherLanguages && m.english),
   );
-  const best = Math.max(...fits.map((m) => quality(m, need)));
-  return fits
+  const fitting = readable.filter((m) => fits(m, need));
+  // Nothing fits on a very small computer, so name the one that comes closest.
+  if (!fitting.length)
+    return readable.reduce((a, b) => (b.download < a.download ? b : a));
+  const best = Math.max(...fitting.map((m) => quality(m, need)));
+  return fitting
     .filter((m) => close(best - quality(m, need)))
     .reduce((a, b) => (minutes(b, need)! < minutes(a, need)! ? b : a));
 }

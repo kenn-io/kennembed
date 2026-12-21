@@ -138,7 +138,7 @@ dd:not(.was) {
 }
 .row {
   position: relative;
-  min-height: 34px;
+  min-height: 46px;
   border-radius: var(--radius-md);
   cursor: pointer;
 }
@@ -197,18 +197,29 @@ dd:not(.was) {
   border-left: 1px dashed var(--text-secondary);
 }
 .name {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
+  display: grid;
+  justify-items: center;
   white-space: nowrap;
 }
-.pick .name,
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.reason {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.pick .title,
 .pick .number {
   font-weight: 650;
 }
-.unfit {
-  opacity: 0.45;
+.unfit .bar {
+  opacity: 0.4;
+}
+.unfit .title,
+.unfit .number {
+  color: var(--text-secondary);
 }
 .notes {
   display: grid;
@@ -407,7 +418,7 @@ figcaption,
   .name {
     grid-row: 1;
     grid-column: 1 / -1;
-    justify-content: start;
+    justify-items: start;
   }
   .gain,
   .cost {
