@@ -73,7 +73,6 @@ var (
 type reservation struct {
 	usage        lab.Usage
 	model        string
-	success      bool
 	releaseModel func()
 	server       *requestAdmission
 	charge       *admission.Reservation
@@ -90,7 +89,8 @@ func (a *requestAdmission) begin() (*reservation, error) {
 		charge.Release()
 		return nil, errBusy
 	}
-	return &reservation{server: a, charge: charge}, nil
+	// Only a completed output clears the failure count.
+	return &reservation{server: a, charge: charge, usage: lab.Usage{Failed: 1}}, nil
 }
 
 func (r *reservation) release() {

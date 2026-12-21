@@ -329,6 +329,10 @@ func TestServeRequestAdmission(t *testing.T) {
 		ping                                              bool
 		want                                              int
 	}{
+		{base: local, name: "dashboard cross-port", path: "/api/benchmark", origin: "http://localhost:1", contentType: "application/json", want: http.StatusForbidden},
+		{base: local, name: "trial content type", path: "/api/benchmark", contentType: "text/plain", want: http.StatusUnsupportedMediaType},
+		{base: local, name: "trial rejects embedding payload", path: "/api/benchmark", contentType: "application/json", want: http.StatusBadRequest},
+		{base: local, name: "read-only history", path: "/api/activity", contentType: "application/json", want: http.StatusMethodNotAllowed},
 		{base: local, name: "foreign host", host: "rebind.example:1234", contentType: "application/json", want: http.StatusForbidden},
 		{base: local, name: "foreign origin", origin: "https://site.example", contentType: "application/json", want: http.StatusForbidden},
 		{base: local, name: "text plain chat post", path: chatPath, contentType: "text/plain", want: http.StatusUnsupportedMediaType},
