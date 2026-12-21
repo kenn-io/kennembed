@@ -52,6 +52,15 @@ Omit it to inspect rankings without assigning a score.
 {"Documents":["A rail ticket","An apple pie recipe"],"Query":"train fare","Relevant":[0]}
 ```
 
+To rank recent messages from a running local AgentsView daemon, use
+`kennembed benchmark --model nomic-embed-text --agentsview --query "reduce index size"`.
+Kennembed discovers the daemon in `AGENTSVIEW_DATA_DIR` (default
+`~/.agentsview`). It reads up to 32 recent user and assistant messages
+from each of eight recent sessions. It skips sessions flagged for secrets,
+system messages, tool use, thinking and messages over 2 KiB. Text can
+still be sensitive. The CLI prints the sample and unjudged rankings.
+For a daemon that requires authentication, use a conversation export.
+
 In the web UI select **Sample from an application** to try an AgentsView
 conversation export (JSONL), a Kata issue export (JSONL), or individual
 Markdown and text files such as DocBank documents. Select a small export

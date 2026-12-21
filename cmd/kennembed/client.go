@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kennembed/embedserver"
+	"go.kenn.io/kennembed/internal/agentsview"
 	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/tui/termtext"
@@ -59,7 +60,16 @@ func clientCommand(cmd *cobra.Command, opts embedserver.Options, action string, 
 			return errors.New("choose a model with --model")
 		}
 		in := lab.Request{}
-		if file, _ := cmd.Flags().GetString("corpus"); file != "" {
+		if live, _ := cmd.Flags().GetBool("agentsview"); live {
+			in.Query, _ = cmd.Flags().GetString("query")
+			if strings.TrimSpace(in.Query) == "" || len(in.Query) > 4096 {
+				return errors.New("provide a nonempty --query up to 4096 bytes")
+			}
+			in.Documents, err = agentsview.Sample(ctx)
+			if err != nil {
+				return err
+			}
+		} else if file, _ := cmd.Flags().GetString("corpus"); file != "" {
 			f, err := os.Open(file)
 			if err != nil {
 				return err
