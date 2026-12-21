@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -109,8 +110,9 @@ func exitCode(cmd *cobra.Command, err error) int {
 func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.Command {
 	var probeGPU, offline, versionJSON bool
 	var resolveModel string
+	actions := []string{"serve", "web", "tui", "models", "status", "benchmark"}
 	cmd := &cobra.Command{
-		Use:   "kennembed [serve|web|tui|models|status|benchmark]",
+		Use:   "kennembed [" + strings.Join(actions, "|") + "]",
 		Short: "Serve local text, image and face embeddings on loopback",
 		Long: "kennembed serves text embeddings with llama.cpp and image and face embeddings with ONNX Runtime on a loopback HTTP port.\n\n" +
 			"Settings come from flags, then KENNEMBED_<KEY> environment variables, then the config file (default ~/.kenn/kennembed.toml) " +
@@ -118,13 +120,7 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request. " +
 			"A server with an API key requires its own --data-dir: local apps find a server in the default directory and send no key.",
 		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) == 1 {
-				switch args[0] {
-				case "serve", "web", "tui", "models", "status", "benchmark":
-					return nil
-				}
-			}
-			if len(args) != 0 {
+			if len(args) > 1 || len(args) == 1 && !slices.Contains(actions, args[0]) {
 				return usageError{errors.New("unexpected positional arguments")}
 			}
 			return nil
