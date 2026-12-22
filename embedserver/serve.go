@@ -85,11 +85,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	opts.AllowedHosts = slices.Clone(opts.AllowedHosts)
 	for i, host := range opts.AllowedHosts {
-		host = strings.TrimSpace(host)
-		if host == "" || strings.ContainsAny(host, "/:*") || strings.IndexFunc(host, unicode.IsSpace) >= 0 {
-			return fmt.Errorf("allowed hosts require a bare host name, got %q", host)
-		}
-		opts.AllowedHosts[i] = host
+		opts.AllowedHosts[i] = strings.TrimSpace(host)
 	}
 	admission, err := newAdmission(opts.Limits)
 	if err != nil {

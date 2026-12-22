@@ -61,7 +61,8 @@ curl -fsS https://studio.example.ts.net/v1/embeddings \
 ```
 
 A 401 means the key is missing or wrong. A 403 means the name isn't in
-`--allowed-hosts`, or the request came from a web page on another site.
+`--allowed-hosts`, which takes bare names without `https://` or a port, or
+the request came from a web page on another site.
 
 ## Connect the apps
 

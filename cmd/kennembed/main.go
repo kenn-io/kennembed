@@ -109,7 +109,8 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 		Long: "kennembed serves text embeddings with llama.cpp and image and face embeddings with ONNX Runtime on a loopback HTTP port.\n\n" +
 			"Settings come from flags, then KENNEMBED_<KEY> environment variables, then the config file (default ~/.kenn/kennembed.toml) " +
 			"with top-level server and throughput settings and optional model_pairs tables.\n\n" +
-			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request.",
+			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request. " +
+			"Give a server with a key its own --data-dir, because apps on this computer find the default one and send no key.",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 0 {
 				return usageError{errors.New("unexpected positional arguments")}
