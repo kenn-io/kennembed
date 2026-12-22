@@ -40,7 +40,7 @@ command again after the Studio restarts.
 
 Set the key and these options on this command, not in your shell profile or
 `~/.kenn/kennembed.toml`. Apps on the Studio start their own server, which
-reads both. If both servers run, each loads its own copy of the model.
+reads both.
 
 In another terminal, point Tailscale Serve at the port:
 
