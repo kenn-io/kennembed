@@ -18,6 +18,7 @@ import (
 const (
 	chatPath      = "/v1/chat/completions"
 	maxChatPixels = 4 << 20
+	maxOCREdge    = 8192
 )
 
 type chatPart struct {
@@ -54,7 +55,7 @@ type chatResponse struct {
 	} `json:"usage"`
 }
 
-func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
+func chatImage(w http.ResponseWriter, url string, spec readerSpec) ([]byte, bool) {
 	header, data, ok := strings.Cut(url, ",")
 	if !ok || !strings.HasPrefix(header, "data:") {
 		writeError(w, 400, "invalid_request", "expected an inline image")
@@ -74,7 +75,11 @@ func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
 		writeError(w, 400, "invalid_request", "invalid image")
 		return nil, false
 	}
-	if len(raw) > maxPairBytes || cfg.Width > maxPairEdge || cfg.Height > maxPairEdge || cfg.Width > maxChatPixels/cfg.Height {
+	edge := maxPairEdge
+	if spec.name == ocrModel {
+		edge = maxOCREdge
+	}
+	if len(raw) > maxPairBytes || cfg.Width > edge || cfg.Height > edge || (spec.name == visionModel && cfg.Width > maxChatPixels/cfg.Height) {
 		writeError(w, 413, "input_too_long", "image exceeds size limit")
 		return nil, false
 	}
@@ -82,7 +87,7 @@ func chatImage(w http.ResponseWriter, url string) ([]byte, bool) {
 }
 
 type chatEngine interface {
-	chat(context.Context, string, []byte, int) (completion, error)
+	chat(context.Context, readerSpec, string, []byte, int) (completion, error)
 }
 
 func serveChat(w http.ResponseWriter, r *http.Request, e engine, log io.Writer) {
@@ -100,8 +105,9 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine, log io.Writer) 
 		writeError(w, 400, "invalid_request", err.Error())
 		return
 	}
-	if req.Model != visionModel || len(req.Messages) != 1 || req.Messages[0].Role != "user" {
-		writeError(w, 400, "invalid_request", "expected the vision model and one user message")
+	spec, known := readerFor(req.Model)
+	if !known || len(req.Messages) != 1 || req.Messages[0].Role != "user" {
+		writeError(w, 400, "invalid_request", "expected a supported reader model and one user message")
 		return
 	}
 	parts := req.Messages[0].Content
@@ -120,7 +126,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine, log io.Writer) 
 	if writeLimitError(w, r, reserve(r.Context(), 1, 0)) {
 		return
 	}
-	raw, ok := chatImage(w, parts[1].ImageURL.URL)
+	raw, ok := chatImage(w, parts[1].ImageURL.URL, spec)
 	if !ok {
 		return
 	}
@@ -134,7 +140,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine, log io.Writer) 
 		writeError(w, 424, "model_unavailable", "reader unavailable")
 		return
 	}
-	result, err := reader.chat(r.Context(), text, raw, limit)
+	result, err := reader.chat(r.Context(), spec, text, raw, limit)
 	if err != nil {
 		if r.Context().Err() != nil || writeLimitError(w, r, err) {
 			return
