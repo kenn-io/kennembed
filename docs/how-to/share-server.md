@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Share one server with other computers
-description: Run Kennembed on the computer with the GPU, connect msgvault, Kata and Docbank from another one, and see what each app does while the server is off.
+description: Run Kennembed on the computer with the GPU, connect msgvault and Kata from another one, and see what each app does while the server is off.
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T13:36:40Z" }
 ---
 
@@ -66,7 +66,7 @@ A 401 means the key is missing or wrong. A 403 means the name isn't in
 ## Connect the apps
 
 The examples use Granite 30M, an English model that returns 384 numbers per
-text. Use one model for all three apps, because the server keeps one loaded
+text. Use one model for msgvault and Kata, because the server keeps one loaded
 by default. Switching an app to another model rebuilds its index.
 
 ### msgvault
@@ -109,37 +109,20 @@ Keep `dims`; Kata expects 768 without it.
 
 ### Docbank
 
-`docbank processing local --embedding-server` can't send a key, so its check
-gets a 401 and it keeps your current setup. You need an embedding profile
-written by hand. These are only the parts that point it at the Studio:
-
-```toml
-[embedding_profiles.semantic.embedder]
-api = "kit"
-base_url = "https://studio.example.ts.net/v1"
-model = "bartowski/granite-embedding-30m-english-GGUF:F16"
-dims = 384
-fingerprint_salt = "granite-30m-f16"
-api_key = { file = "~/.config/kennembed/api.key" }
-
-[embedding_profiles.semantic.runtime]
-allowed_cidrs = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"] # Tailscale addresses
-proxy_mode = "disabled"
-```
-
-The rest of the profile, including its fingerprints, chunk size and consent,
-must match this model. Follow
-[Docbank's embedding reference](https://github.com/kenn-io/docbank/blob/main/docs/configuration.md#embedding-workers-and-credentials).
+Docbank can't practically use this server yet.
+`docbank processing local --embedding-server` can't send a key, and a profile
+written by hand needs a fingerprint that no Docbank command prints. Docbank
+would need a key file option on that command. Until then, it keeps using
+whatever embedding setup it already has.
 
 ## While the Studio is off
 
-Word search keeps working in all three apps.
+Word search keeps working in msgvault and Kata.
 
 | App | Search | New items |
 | --- | --- | --- |
 | msgvault | The default is word search. In the HTTP API, `mode=auto` falls back to it and gives a `fallback_reason`. `vector` and `hybrid` fail. | Wait for the next `msgvault embeddings build` or scheduled run. |
 | Kata | The default falls back to word matches and says so. `--hybrid` and `--semantic` fail with a 503. | Wait and retry on their own, at most 5 minutes apart. |
-| Docbank | The default falls back to word matches and prints a `degraded:` line. | Wait and retry on their own, at most 10 minutes apart. |
 
 A search that tries the Studio first can pause before it falls back: up to 3
 seconds in Kata and, by default, 30 seconds in msgvault's `mode=auto`.
