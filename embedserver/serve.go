@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
@@ -76,6 +77,17 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	if len(opts.AllowedHosts) > 0 && opts.APIKey == "" {
 		return errors.New("allowed hosts require an API key")
+	}
+	if strings.IndexFunc(opts.APIKey, unicode.IsSpace) >= 0 {
+		return errors.New("API key must not contain whitespace")
+	}
+	opts.AllowedHosts = slices.Clone(opts.AllowedHosts)
+	for i, host := range opts.AllowedHosts {
+		host = strings.TrimSpace(host)
+		if host == "" || strings.ContainsAny(host, "/:") || strings.IndexFunc(host, unicode.IsSpace) >= 0 {
+			return fmt.Errorf("allowed hosts require a bare host name, got %q", host)
+		}
+		opts.AllowedHosts[i] = host
 	}
 	admission, err := newAdmission(opts.Limits)
 	if err != nil {
@@ -249,10 +261,13 @@ func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endp
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return false
 	}
-	if opts.APIKey != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+opts.APIKey)) != 1 {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return false
+	if opts.APIKey != "" {
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(token), []byte(opts.APIKey)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return false
+		}
 	}
 	return true
 }

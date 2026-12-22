@@ -1,4 +1,13 @@
 {
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "Required on every request when the server has an API key.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
   "info": {
     "title": "kennembed",
     "version": "2"
@@ -89,6 +98,16 @@
               }
             },
             "description": "Success"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
           }
         }
       }
@@ -251,6 +270,16 @@
                 }
               }
             }
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
           },
           "409": {
             "content": {
@@ -562,6 +591,16 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
           "413": {
             "content": {
               "text/plain": {
@@ -717,6 +756,16 @@
             },
             "description": "Success"
           },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
           "413": {
             "content": {
               "text/plain": {
@@ -793,6 +842,16 @@
               }
             },
             "description": "Success"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
           }
         }
       }
@@ -878,6 +937,16 @@
             },
             "description": "Success"
           },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -913,5 +982,11 @@
         }
       }
     }
-  }
+  },
+  "security": [
+    {},
+    {
+      "bearerAuth": []
+    }
+  ]
 }

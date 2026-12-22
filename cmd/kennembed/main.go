@@ -277,10 +277,7 @@ func loadOptions(cmd *cobra.Command) (embedserver.Options, error) {
 			return embedserver.Options{}, fmt.Errorf("config %s: model: %w", path, err)
 		}
 	}
-	opts := embedserver.Options{Listen: cfg.Listen, DataDir: cfg.DataDir, Library: cfg.Library, DefaultModel: cfg.Model, Limits: cfg.Limits}
-	if len(cfg.AllowedHosts) > 0 {
-		opts.AllowedHosts = cfg.AllowedHosts
-	}
+	opts := embedserver.Options{Listen: cfg.Listen, DataDir: cfg.DataDir, Library: cfg.Library, DefaultModel: cfg.Model, Limits: cfg.Limits, AllowedHosts: cfg.AllowedHosts}
 	if len(cfg.ModelPairs) > 0 {
 		if err := opts.SetModelPairs(cfg.ModelPairs, dir); err != nil {
 			return embedserver.Options{}, fmt.Errorf("config %s: %w", path, err)

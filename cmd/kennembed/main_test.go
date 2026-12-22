@@ -68,6 +68,7 @@ func TestConfigFileRelativePathsFollowTheFile(t *testing.T) {
 	code, _, _ := execute(t, nil, capture(&got))
 	require.Equal(t, 0, code)
 	assert.Equal(t, embedserver.Options{
+		AllowedHosts: []string{},
 		DataDir:      filepath.Join(kenn, "data"),
 		Library:      library,
 		DefaultModel: filepath.Join(kenn, "models", "custom.gguf"),

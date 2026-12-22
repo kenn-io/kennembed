@@ -34,6 +34,9 @@ KENNEMBED_API_KEY_FILE=~/.config/kennembed/api.key kennembed \
   --allowed-hosts studio.example.ts.net
 ```
 
+Kennembed does not restart by itself, so keep this terminal open and run the
+command again after the Studio restarts.
+
 Set the key and these options on this command, not in your shell profile or
 `~/.kenn/kennembed.toml`. Apps on the Studio start their own server, which
 reads both, and they send no key. The separate data directory keeps them from
