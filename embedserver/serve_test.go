@@ -125,6 +125,8 @@ func TestServeRejectsStartup(t *testing.T) {
 	require.ErrorContains(t, err, "loopback")
 	err = serve(t.Context(), Options{DataDir: t.TempDir(), AllowedHosts: []string{"studio.example.ts.net"}}, load, daemon.Endpoint.ListenContext)
 	require.ErrorContains(t, err, "API key")
+	err = serve(t.Context(), Options{APIKey: "test-key"}, load, daemon.Endpoint.ListenContext)
+	require.ErrorContains(t, err, "--data-dir")
 	assert.False(t, called)
 }
 
