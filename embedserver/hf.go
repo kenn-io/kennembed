@@ -32,9 +32,14 @@ func hfShimLibraryName() string {
 type hfShim struct {
 	dir string
 
-	resolve  func(repo string, offline int32, cancelFlag *int32, outPath **byte, outErr **byte) int32
-	cacheDir func(outPath **byte, outErr **byte) int32
-	free     func(*byte)
+	resolve       func(repo string, offline int32, cancelFlag *int32, outPath **byte, outErr **byte) int32
+	vision        func(string, int32, *int32, **byte, **byte, **byte) int32
+	readerOpen    func(uintptr, string, uintptr, int32, int32) uintptr
+	readerPrepare func(uintptr, string, *byte, uintptr) int32
+	readerRun     func(uintptr, int32, *int32, **byte) int32
+	readerClose   func(uintptr)
+	cacheDir      func(outPath **byte, outErr **byte) int32
+	free          func(*byte)
 }
 
 var (
@@ -75,6 +80,11 @@ func openHFShim(dir string) (*hfShim, error) {
 		name string
 	}{
 		{&s.resolve, "kenn_hf_resolve"},
+		{&s.vision, "kenn_hf_resolve_vision"},
+		{&s.readerOpen, "kenn_reader_open"},
+		{&s.readerPrepare, "kenn_reader_prepare"},
+		{&s.readerRun, "kenn_reader_run"},
+		{&s.readerClose, "kenn_reader_close"},
 		{&s.cacheDir, "kenn_hf_cache_dir"},
 		{&s.free, "kenn_hf_free"},
 	} {
@@ -92,6 +102,10 @@ func openHFShim(dir string) (*hfShim, error) {
 }
 
 func (s *hfShim) resolveRef(ctx context.Context, ref string, offline bool) (string, error) {
+	return s.resolvePaths(ctx, ref, offline, nil)
+}
+
+func (s *hfShim) resolvePaths(ctx context.Context, ref string, offline bool, projector *string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -110,7 +124,18 @@ func (s *hfShim) resolveRef(ctx context.Context, ref string, offline bool) (stri
 	pin.Pin(cancelFlag)
 	pin.Pin(&outPath)
 	pin.Pin(&outErr)
-	rc := s.resolve(ref, offlineFlag, cancelFlag, &outPath, &outErr)
+	var rc int32
+	if projector == nil {
+		rc = s.resolve(ref, offlineFlag, cancelFlag, &outPath, &outErr)
+	} else {
+		var path *byte
+		pin.Pin(&path)
+		rc = s.vision(ref, offlineFlag, cancelFlag, &outPath, &path, &outErr)
+		if path != nil {
+			*projector = cString(path)
+			s.free(path)
+		}
+	}
 	pin.Unpin()
 	defer func() {
 		if outPath != nil && s.free != nil {
@@ -176,11 +201,19 @@ func (s *hfShim) cachePath() (string, error) {
 // alias mapping, error propagation, and local-path bypass without native code.
 type hfResolver func(ctx context.Context, ref string, offline bool) (string, error)
 
-// ResolveModel resolves a text model name (built-in alias, ollama:<name>[:tag],
+// ResolveModel returns the reader and projector paths on separate lines for the vision model.
+// It resolves a text model name (built-in alias, ollama:<name>[:tag],
 // local GGUF file path with any extension, or Hugging Face "<user>/<repo>[:quant]")
 // to a local GGUF file path. Local file paths and Ollama store references
 // bypass the Hugging Face shim completely.
 func ResolveModel(ctx context.Context, library, name string, offline bool) (string, error) {
+	if strings.TrimSpace(name) == visionModel {
+		model, projector, err := resolveVision(ctx, library, offline)
+		if err != nil {
+			return "", err
+		}
+		return model + "\n" + projector, nil
+	}
 	return resolveTextModelPath(ctx, library, name, offline, nil)
 }
 

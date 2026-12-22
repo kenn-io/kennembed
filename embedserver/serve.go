@@ -151,7 +151,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 			if !allowLoopbackRequest(w, r, ep) {
 				return
 			}
-			if r.Method == http.MethodPost && (r.URL.Path == "/v1/embed" || r.URL.Path == "/v1/embeddings" || r.URL.Path == "/v1/faces") {
+			if r.Method == http.MethodPost && (r.URL.Path == "/v1/embed" || r.URL.Path == "/v1/embeddings" || r.URL.Path == "/v1/faces" || r.URL.Path == chatPath) {
 				if !requireJSONContentType(w, r) {
 					return
 				}
@@ -184,6 +184,8 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					return
 				}
 				embeddings.availableModels(w, r)
+			case chatPath:
+				serveChat(w, r, engine, embeddings.log)
 			case "/v1/faces":
 				if r.Method != http.MethodPost {
 					w.Header().Set("Allow", "POST")
@@ -276,7 +278,11 @@ func isLoopbackOrigin(origin string) bool {
 func requireJSONContentType(w http.ResponseWriter, r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !strings.EqualFold(mediaType, "application/json") {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		if r.URL.Path == chatPath {
+			writeError(w, 415, "unsupported_media_type", "Content-Type must be application/json")
+		} else {
+			http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		}
 		return false
 	}
 	return true

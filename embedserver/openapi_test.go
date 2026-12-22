@@ -53,6 +53,26 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 		format.Enum = []any{"", "float", "base64"}
 	}
 	switch value.(type) {
+	case chatRequest:
+		s.Properties["model"].Enum = []any{visionModel}
+		s.Properties["max_completion_tokens"].Minimum = new(1.0)
+		messages := s.Properties["messages"]
+		messages.Type, messages.Types = "array", nil
+		messages.MinItems, messages.MaxItems = new(1), new(1)
+		messages.Items.Properties["role"].Enum = []any{"user"}
+		textPart, imagePart := wireSchema(t, chatPart{}), wireSchema(t, chatPart{})
+		delete(textPart.Properties, "image_url")
+		delete(imagePart.Properties, "text")
+		textPart.Properties["type"].Enum = []any{"text"}
+		imagePart.Properties["type"].Enum = []any{"image_url"}
+		messages.Items.Properties["content"] = &schema{Type: "array", PrefixItems: []*schema{textPart, imagePart}, MinItems: new(2), MaxItems: new(2)}
+	case chatPart:
+		s.Properties["text"] = &schema{Type: "string"}
+		s.Properties["type"].Enum = []any{"text", "image_url"}
+		s.OneOf = []*schema{
+			{Properties: map[string]*schema{"type": {Enum: []any{"text"}}}, Required: []string{"text"}},
+			{Properties: map[string]*schema{"type": {Enum: []any{"image_url"}}}, Required: []string{"image_url"}},
+		}
 	case request:
 		s.Required = []string{"input"}
 	case kitRequest:
@@ -77,6 +97,10 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 		s.Required = []string{"ok", "service", "version", "pid", "pressure"}
 	}
 	return s
+}
+
+func (*fakeEngine) chat(context.Context, string, []byte, int) (completion, error) {
+	return completion{"red, blue", "stop", 5, 3}, nil
 }
 
 func TestKennembedOpenAPI(t *testing.T) {
@@ -112,6 +136,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 		{"/v1/models/{id}", nil, pairResponse{}, ""},
 		{"/v1/embed", kitRequest{}, kitResponse{}, `{"model":"nomic-embed-text","inputs":[{"role":"query","text":"hello"}]}`},
 		{"/v1/embeddings", request{}, response{}, `{"input":"hello"}`},
+		{chatPath, chatRequest{}, chatResponse{}, chatBody},
 		{"/v1/faces", face, embedclient.FaceResponse{}, string(faceJSON)},
 	} {
 		method := http.MethodGet
@@ -126,6 +151,11 @@ func TestKennembedOpenAPI(t *testing.T) {
 		if tc.in != nil {
 			method = http.MethodPost
 			failure := object{"text/plain": object{"schema": object{"type": "string"}}}
+			if tc.path == chatPath {
+				failure = content(wireSchema(t, kitError{}))
+				responses["424"] = object{"description": "Model unavailable", "content": failure}
+				responses["415"] = object{"description": "Unsupported media type", "content": failure}
+			}
 			if _, ok := tc.in.(kitRequest); ok {
 				failure = content(wireSchema(t, kitError{}))
 				responses["409"] = object{"description": "The requested vector space no longer matches the configured pair", "content": failure}
@@ -181,4 +211,24 @@ func validateWire(t *testing.T, s *jsonschema.Schema, body any) {
 	resolved, err := s.Resolve(nil)
 	require.NoError(t, err)
 	require.NoError(t, resolved.Validate(body))
+}
+
+func TestChatSchemaPartOrder(t *testing.T) {
+	var body map[string]any
+	require.NoError(t, json.Unmarshal([]byte(chatBody), &body))
+	resolved, err := wireSchema(t, chatRequest{}).Resolve(nil)
+	require.NoError(t, err)
+	require.NoError(t, resolved.Validate(body))
+
+	messages := body["messages"].([]any)
+	parts := messages[0].(map[string]any)["content"].([]any)
+	text, photo := parts[0].(map[string]any), parts[1].(map[string]any)
+	text["image_url"] = photo["image_url"]
+	require.Error(t, resolved.Validate(body))
+	delete(text, "image_url")
+	photo["text"] = text["text"]
+	require.Error(t, resolved.Validate(body))
+	delete(photo, "text")
+	parts[0], parts[1] = parts[1], parts[0]
+	require.Error(t, resolved.Validate(body))
 }

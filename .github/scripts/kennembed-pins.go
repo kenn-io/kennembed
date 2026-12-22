@@ -48,8 +48,17 @@ var pinnedBundles = map[BundlePlatform]Bundle{
 		if err != nil {
 			log.Fatal(err)
 		}
+		nativeFiles := embedassets.NativeFilesFor(goos, arch)
+		switch goos {
+		case "darwin":
+			nativeFiles = append(nativeFiles, "libmtmd.1.dylib")
+		case "windows":
+			nativeFiles = append(nativeFiles, "mtmd.dll")
+		case "linux":
+			nativeFiles = append(nativeFiles, "libmtmd.so.1")
+		}
 		fmt.Fprintf(&out, "{GOOS:%q, GOARCH:%q}: {Asset: Asset{Name:%q,Digest:\"%x\",Size:%d},NativeFiles:%#v},\n",
-			goos, arch, name, sha256.Sum256(data), len(data), embedassets.NativeFilesFor(goos, arch))
+			goos, arch, name, sha256.Sum256(data), len(data), nativeFiles)
 	}
 	out.WriteString("}\n")
 	src, err := format.Source(out.Bytes())

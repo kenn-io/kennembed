@@ -121,6 +121,7 @@ func (h *handler) availableModels(w http.ResponseWriter, r *http.Request) {
 	if m, ok := h.engine.(*models); ok {
 		available = append(available, embedassets.TextModel)
 		defaultModel = m.defaultModel
+		available = append(available, visionModel)
 		for _, spec := range embedassets.Catalog() {
 			if embedassets.ModelAvailable(m.dir, spec.Name) {
 				available = append(available, spec.Name)

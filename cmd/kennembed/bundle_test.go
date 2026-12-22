@@ -65,7 +65,20 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 	for _, name := range embedassets.NativeFiles() {
 		require.FileExists(t, filepath.Join(bundle, name))
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	var mtmd string
+	switch runtime.GOOS {
+	case "darwin":
+		mtmd = "libmtmd.1.dylib"
+	case "windows":
+		mtmd = "mtmd.dll"
+	case "linux":
+		mtmd = "libmtmd.so.1"
+	default:
+		t.Fatalf("unsupported platform %s", runtime.GOOS)
+	}
+	require.FileExists(t, filepath.Join(bundle, mtmd))
+	const inferenceTimeout = 5 * time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), inferenceTimeout)
 	defer cancel()
 	args := []string{"--data-dir", dir}
 	// Name CI's staged nomic GGUF so the test needs no download.
@@ -94,6 +107,8 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 	client, err := embedclient.New(embedclient.Options{
 		Model:      embedconfig.Model{Name: textModel, Dimensions: 768, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
 		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+		// Cold model loading can exceed the client's 30s default on macOS runners.
+		Transport: embedconfig.Transport{Timeout: inferenceTimeout},
 	})
 	require.NoError(t, err)
 
