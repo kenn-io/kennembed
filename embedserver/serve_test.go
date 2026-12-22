@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/porttest"
 )
 
@@ -132,6 +134,40 @@ func TestServeRejectsStartup(t *testing.T) {
 		require.ErrorContains(t, err, "whitespace")
 	}
 	assert.False(t, called)
+}
+
+func TestServeRejectsKeyInDiscoveryDir(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		exists, alias bool
+	}{
+		{"explicit", true, false},
+		{"symlink", true, true},
+		{"missing", false, false},
+		{"missing via symlink", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hometest.Isolate(t)
+			dir, err := DefaultDir()
+			require.NoError(t, err)
+			if tc.exists {
+				require.NoError(t, os.MkdirAll(dir, 0o700))
+			}
+			if tc.alias {
+				parent := filepath.Dir(dir)
+				require.NoError(t, os.MkdirAll(parent, 0o700))
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(parent, alias); err != nil {
+					t.Skipf("cannot create symlink: %v", err)
+				}
+				dir = filepath.Join(alias, filepath.Base(dir))
+			}
+			err = serve(t.Context(), Options{DataDir: dir, APIKey: "test-key"}, func(context.Context, string, string) (engine, error) {
+				return nil, errors.New("model must not load")
+			}, daemon.Endpoint.ListenContext)
+			require.ErrorContains(t, err, "--data-dir")
+		})
+	}
 }
 
 func TestServeRejectsSecondOwner(t *testing.T) {

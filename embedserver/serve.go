@@ -38,7 +38,7 @@ type Options struct {
 	DataDir, Listen, Library, DefaultModel string
 	// AllowedHosts adds request host names for loopback proxies and requires APIKey.
 	AllowedHosts []string
-	// APIKey requires an explicit DataDir and a bearer token on every request.
+	// APIKey requires a separate DataDir and a bearer token on every request.
 	APIKey string
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
@@ -48,6 +48,46 @@ type Options struct {
 // DefaultDir returns the shared per-user embeddings data directory.
 func DefaultDir() (string, error) {
 	return embedlocal.DefaultDir()
+}
+
+func serverDir(dir string, keyed bool) (string, error) {
+	if !keyed && dir != "" {
+		return filepath.Abs(dir)
+	}
+	shared, err := DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	if !keyed {
+		return filepath.Abs(shared)
+	}
+	ownDir := errors.New("a server with an API key requires its own --data-dir because local apps discover the default server and send no key")
+	if dir == "" {
+		return "", ownDir
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	// Create only the requested directory so aliases resolve even on first use.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	discovery, err := os.Stat(shared)
+	if errors.Is(err, os.ErrNotExist) {
+		return dir, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	chosen, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if os.SameFile(chosen, discovery) {
+		return "", ownDir
+	}
+	return dir, nil
 }
 
 // Serve prints its loopback URL to stderr after publishing its runtime record.
@@ -84,16 +124,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if err != nil {
 		return err
 	}
-	if opts.DataDir == "" {
-		if opts.APIKey != "" {
-			return errors.New("a server with an API key requires its own --data-dir because local apps discover the default server and send no key")
-		}
-		opts.DataDir, err = DefaultDir()
-		if err != nil {
-			return err
-		}
-	}
-	opts.DataDir, err = filepath.Abs(opts.DataDir)
+	opts.DataDir, err = serverDir(opts.DataDir, opts.APIKey != "")
 	if err != nil {
 		return err
 	}
