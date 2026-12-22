@@ -129,7 +129,7 @@ func TestServeRejectsStartup(t *testing.T) {
 		err = serve(t.Context(), Options{DataDir: t.TempDir(), AllowedHosts: []string{host}, APIKey: "key"}, load, daemon.Endpoint.ListenContext)
 		require.ErrorContains(t, err, "bare host name")
 	}
-	for _, key := range []string{"key ", "key\nline"} {
+	for _, key := range []string{"key ", "key\nline", "key\x00value"} {
 		err = serve(t.Context(), Options{DataDir: t.TempDir(), APIKey: key}, load, daemon.Endpoint.ListenContext)
 		require.ErrorContains(t, err, "API key")
 	}
@@ -304,6 +304,7 @@ func TestServeRequestAdmission(t *testing.T) {
 		{base: shared, name: "listed", host: host, auth: auth, want: http.StatusOK},
 		{base: shared, name: "case and port", host: "Studio.Example.TS.net:443", auth: auth, want: http.StatusOK},
 		{base: shared, name: "missing key", host: host, want: http.StatusUnauthorized},
+		{base: shared, name: "multiple bearer spaces", host: host, auth: "Bearer   test-key", want: http.StatusOK},
 		{base: shared, name: "wrong key", host: host, auth: "Bearer TEST-KEY", want: http.StatusUnauthorized},
 		{base: shared, name: "loopback", host: "127.0.0.1", want: http.StatusUnauthorized},
 		{base: shared, name: "ping", host: host, ping: true, want: http.StatusUnauthorized},

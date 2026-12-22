@@ -78,8 +78,10 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if len(opts.AllowedHosts) > 0 && opts.APIKey == "" {
 		return errors.New("allowed hosts require an API key")
 	}
-	if strings.IndexFunc(opts.APIKey, unicode.IsSpace) >= 0 {
-		return errors.New("API key must not contain whitespace")
+	if strings.IndexFunc(opts.APIKey, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return errors.New("API key must not contain whitespace or control characters")
 	}
 	opts.AllowedHosts = slices.Clone(opts.AllowedHosts)
 	for i, host := range opts.AllowedHosts {
@@ -263,7 +265,7 @@ func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endp
 	}
 	if opts.APIKey != "" {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(token), []byte(opts.APIKey)) != 1 {
+		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimLeft(token, " ")), []byte(opts.APIKey)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return false
