@@ -103,6 +103,15 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if err != nil {
 		return err
 	}
+	if opts.APIKey != "" {
+		defaultDir, err := DefaultDir()
+		if err != nil {
+			return err
+		}
+		if opts.DataDir == defaultDir {
+			return errors.New("an API key requires a separate --data-dir because local apps use the default directory without credentials")
+		}
+	}
 	ep, err := daemon.ParseEndpoint(opts.Listen, daemon.ParseEndpointOptions{DefaultTCPAddress: "127.0.0.1:0", TCPPolicy: daemon.RequireLoopback})
 	if err != nil {
 		return err

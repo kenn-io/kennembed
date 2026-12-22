@@ -133,6 +133,16 @@ func TestServeRejectsStartup(t *testing.T) {
 		err = serve(t.Context(), Options{DataDir: t.TempDir(), APIKey: key}, load, daemon.Endpoint.ListenContext)
 		require.ErrorContains(t, err, "API key")
 	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	defaultDir, err := DefaultDir()
+	require.NoError(t, err)
+	for _, dir := range []string{"", defaultDir} {
+		err = serve(t.Context(), Options{DataDir: dir, APIKey: "key"}, load, daemon.Endpoint.ListenContext)
+		require.ErrorContains(t, err, "--data-dir")
+		require.NoDirExists(t, defaultDir)
+	}
 	assert.False(t, called)
 }
 
