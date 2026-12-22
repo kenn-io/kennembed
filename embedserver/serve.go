@@ -2,6 +2,7 @@ package embedserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +26,7 @@ type pingResponse struct {
 	Pressure pressure `json:"pressure"`
 }
 
-// Options configures the foreground server. DataDir defaults to DefaultDir,
+// Options configures the foreground server. DataDir defaults to DefaultDir only when APIKey is empty.
 // Listen defaults to 127.0.0.1:0, Library defaults beside the executable, and
 // DefaultModel names the text model a request with an empty model gets. It
 // falls back to the built-in Nomic model when empty and never changes what the
@@ -34,6 +36,10 @@ type Options struct {
 	Limits                                 Limits
 	pairs                                  map[string]modelPair
 	DataDir, Listen, Library, DefaultModel string
+	// AllowedHosts adds request host names for loopback proxies and requires APIKey.
+	AllowedHosts []string
+	// APIKey requires a separate DataDir and a bearer token on every request.
+	APIKey string
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
 	OnCPUText func()
@@ -42,6 +48,46 @@ type Options struct {
 // DefaultDir returns the shared per-user embeddings data directory.
 func DefaultDir() (string, error) {
 	return embedlocal.DefaultDir()
+}
+
+func serverDir(dir string, keyed bool) (string, error) {
+	if !keyed && dir != "" {
+		return filepath.Abs(dir)
+	}
+	shared, err := DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	if !keyed {
+		return filepath.Abs(shared)
+	}
+	ownDir := errors.New("a server with an API key requires its own --data-dir because local apps discover the default server and send no key")
+	if dir == "" {
+		return "", ownDir
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	// Create only the requested directory so aliases resolve even on first use.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	discovery, err := os.Stat(shared)
+	if errors.Is(err, os.ErrNotExist) {
+		return dir, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	chosen, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if os.SameFile(chosen, discovery) {
+		return "", ownDir
+	}
+	return dir, nil
 }
 
 // Serve prints its loopback URL to stderr after publishing its runtime record.
@@ -68,17 +114,17 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if err := opts.Limits.Validate(); err != nil {
 		return err
 	}
+	if strings.TrimSpace(opts.APIKey) != opts.APIKey {
+		return errors.New("API key must not have leading or trailing whitespace")
+	}
+	if len(opts.AllowedHosts) > 0 && opts.APIKey == "" {
+		return errors.New("allowed hosts require an API key")
+	}
 	admission, err := newAdmission(opts.Limits)
 	if err != nil {
 		return err
 	}
-	if opts.DataDir == "" {
-		opts.DataDir, err = DefaultDir()
-		if err != nil {
-			return err
-		}
-	}
-	opts.DataDir, err = filepath.Abs(opts.DataDir)
+	opts.DataDir, err = serverDir(opts.DataDir, opts.APIKey != "")
 	if err != nil {
 		return err
 	}
@@ -148,7 +194,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !allowLoopbackRequest(w, r, ep) {
+			if !allowLoopbackRequest(w, r, ep, opts) {
 				return
 			}
 			if r.Method == http.MethodPost && (r.URL.Path == "/v1/embed" || r.URL.Path == "/v1/embeddings" || r.URL.Path == "/v1/faces" || r.URL.Path == chatPath) {
@@ -233,8 +279,8 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	return err
 }
 
-func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endpoint) bool {
-	if !isAllowedLoopbackHost(r.Host, ep) {
+func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endpoint, opts Options) bool {
+	if !isAllowedLoopbackHost(r.Host, ep, opts.AllowedHosts) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
 		return false
 	}
@@ -242,10 +288,18 @@ func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endp
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return false
 	}
+	if opts.APIKey != "" {
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimLeft(token, " ")), []byte(opts.APIKey)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return false
+		}
+	}
 	return true
 }
 
-func isAllowedLoopbackHost(host string, ep daemon.Endpoint) bool {
+func isAllowedLoopbackHost(host string, ep daemon.Endpoint, allowed []string) bool {
 	if ep.IsUnix() && (host == "" || strings.EqualFold(host, "unix") || strings.EqualFold(host, "localhost")) {
 		return true
 	}
@@ -255,7 +309,7 @@ func isAllowedLoopbackHost(host string, ep daemon.Endpoint) bool {
 	} else {
 		h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
 	}
-	if strings.EqualFold(h, "localhost") {
+	if strings.EqualFold(h, "localhost") || slices.ContainsFunc(allowed, func(name string) bool { return strings.EqualFold(h, strings.TrimSpace(name)) }) {
 		return true
 	}
 	ip := net.ParseIP(h)

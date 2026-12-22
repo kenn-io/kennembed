@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/kit/embedlocal/embedgpu"
 	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/provenance"
+	"go.kenn.io/kit/safefileio"
+	"go.kenn.io/kit/secretref"
 )
 
 // execute runs kennembed with args in an isolated home and environment, so
@@ -34,8 +36,11 @@ func execute(t *testing.T, args []string, serve func(context.Context, embedserve
 func isolate(t *testing.T) string {
 	t.Helper()
 	home := hometest.Isolate(t)
+	names := []string{"KENNEMBED_API_KEY", "KENNEMBED_API_KEY_FILE"}
 	for _, s := range configSettings {
-		name := "KENNEMBED_" + strings.ToUpper(s.key)
+		names = append(names, "KENNEMBED_"+strings.ToUpper(s.key))
+	}
+	for _, name := range names {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
@@ -65,6 +70,7 @@ func TestConfigFileRelativePathsFollowTheFile(t *testing.T) {
 	code, _, _ := execute(t, nil, capture(&got))
 	require.Equal(t, 0, code)
 	assert.Equal(t, embedserver.Options{
+		AllowedHosts: []string{},
 		DataDir:      filepath.Join(kenn, "data"),
 		Library:      library,
 		DefaultModel: filepath.Join(kenn, "models", "custom.gguf"),
@@ -207,4 +213,34 @@ requests_per_second = 5
 	t.Setenv("KENNEMBED_MAX_PENDING_INPUTS", "bad")
 	code, _, _ = execute(t, nil, capture(&got))
 	assert.Equal(t, 2, code)
+}
+
+func TestAllowedHostsAndAPIKey(t *testing.T) {
+	home := isolate(t)
+	config := filepath.Join(home, "server.toml")
+	writeConfig(t, config, `allowed_hosts = ["file.example"]`)
+	args := []string{"--config", config}
+	keyFile := filepath.Join(home, "key")
+	require.NoError(t, safefileio.EnsurePrivateDir(home))
+	require.NoError(t, secretref.WriteFile(keyFile, "file-key"))
+	t.Setenv("KENNEMBED_API_KEY_FILE", keyFile)
+	var got embedserver.Options
+	code, _, stderr := execute(t, args, capture(&got))
+	require.Equal(t, 0, code, stderr)
+	assert.Equal(t, []string{"file.example"}, got.AllowedHosts)
+	assert.Equal(t, "file-key", got.APIKey)
+
+	t.Setenv("KENNEMBED_API_KEY", "env-key")
+	code, _, _ = execute(t, args, capture(&got))
+	require.Equal(t, 2, code)
+	require.NoError(t, os.Unsetenv("KENNEMBED_API_KEY_FILE"))
+	t.Setenv("KENNEMBED_ALLOWED_HOSTS", "a.example,b.example")
+	code, _, stderr = execute(t, args, capture(&got))
+	require.Equal(t, 0, code, stderr)
+	assert.Equal(t, []string{"a.example", "b.example"}, got.AllowedHosts)
+	assert.Equal(t, "env-key", got.APIKey)
+
+	code, _, stderr = execute(t, append(args, "--allowed-hosts", "flag.example,second.example"), capture(&got))
+	require.Equal(t, 0, code, stderr)
+	assert.Equal(t, []string{"flag.example", "second.example"}, got.AllowedHosts)
 }

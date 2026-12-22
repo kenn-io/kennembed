@@ -124,6 +124,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 	content := func(s *jsonschema.Schema) object {
 		return object{"application/json": object{"schema": s}}
 	}
+	plain := object{"text/plain": object{"schema": object{"type": "string"}}}
 	paths := object{}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for _, tc := range []struct {
@@ -150,7 +151,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 		}
 		if tc.in != nil {
 			method = http.MethodPost
-			failure := object{"text/plain": object{"schema": object{"type": "string"}}}
+			failure := plain
 			if tc.path == chatPath {
 				failure = content(wireSchema(t, kitError{}))
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
@@ -193,6 +194,8 @@ func TestKennembedOpenAPI(t *testing.T) {
 	}
 	doc, err := json.MarshalIndent(object{
 		"openapi": "3.1.0", "info": object{"title": "kennembed", "version": embedlocal.Version}, "paths": paths,
+		"components": object{"securitySchemes": object{"bearerAuth": object{"type": "http", "scheme": "bearer", "description": "Required on every request when the server has an API key."}}},
+		"security":   []object{{}, {"bearerAuth": []string{}}},
 	}, "", "  ")
 	require.NoError(t, err)
 	doc = append(doc, '\n')

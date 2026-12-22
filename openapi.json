@@ -1,4 +1,13 @@
 {
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "Required on every request when the server has an API key.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
   "info": {
     "title": "kennembed",
     "version": "2"
@@ -1338,5 +1347,11 @@
         }
       }
     }
-  }
+  },
+  "security": [
+    {},
+    {
+      "bearerAuth": []
+    }
+  ]
 }
