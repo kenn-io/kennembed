@@ -21,7 +21,7 @@ jobs:
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET_OS: ${{ matrix.os }}
     steps:
@@ -83,6 +83,16 @@ jobs:
         env:
           KIT_EMBED_TEST_REQUIRE_HF_SHIM: "1"
         run: go test -race ./...
+      - name: Cache vision model
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/llama-cache
+          key: kennembed-qwen3-vl-2b-q8-0-${{ runner.os }}-${{ runner.arch }}
+      - name: Exercise image chat
+        env:
+          KIT_EMBED_TEST_VISION: "1"
+          LLAMA_CACHE: ${{ runner.temp }}/llama-cache
+        run: go test -v -timeout 30m ./embedserver -run '^TestNativeVision$'
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: bundle-kennembed-${{ matrix.os }}

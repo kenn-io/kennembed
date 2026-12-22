@@ -48,8 +48,6 @@ static_assert(sizeof(llama_model_tensor_buft_override) == 16);
 static_assert(offsetof(llama_model_tensor_buft_override, pattern) == 0);
 static_assert(offsetof(llama_model_tensor_buft_override, buft) == 8);
 
-namespace {
-
 bool is_cancel_flag_set(const int32_t * flag) {
     if (flag == nullptr) {
         return false;
@@ -121,15 +119,16 @@ int split_count_from_path(const std::string & path) {
     return 1;
 }
 
-} // namespace
+
 
 extern "C" {
 
-KENN_HF_API int kenn_hf_resolve(
+static int resolve(
     const char * hf_repo,
     int offline,
     const int32_t * cancel_flag,
     char ** out_path,
+    char ** projector,
     char ** out_err) {
     if (out_path != nullptr) {
         *out_path = nullptr;
@@ -154,10 +153,10 @@ KENN_HF_API int kenn_hf_resolve(
         common_params params;
         params.model.hf_repo = hf_repo;
         params.hf_token      = common_get_env("HF_TOKEN");
-        params.no_mmproj     = true;
+        params.no_mmproj     = !projector;
         params.offline       = (offline != 0) || is_truthy_env(common_get_env("LLAMA_ARG_OFFLINE"));
 
-        common_models_handler handler = common_models_handler_init(params, LLAMA_EXAMPLE_EMBEDDING);
+        common_models_handler handler = common_models_handler_init(params, projector ? LLAMA_EXAMPLE_MTMD : LLAMA_EXAMPLE_EMBEDDING);
         if (is_cancel_flag_set(cancel_flag)) {
             set_out(out_err, "HF model download cancelled");
             return 1;
@@ -194,6 +193,17 @@ KENN_HF_API int kenn_hf_resolve(
             return 1;
         }
 
+        if (projector) {
+            if (params.mmproj.path.empty()) {
+                set_out(out_err, "model has no image projector");
+                return 1;
+            }
+            *projector = dup_cstr(params.mmproj.path);
+            if (!*projector) {
+                set_out(out_err, "out of memory");
+                return 1;
+            }
+        }
         char * resolved = dup_cstr(params.model.path);
         if (resolved == nullptr) {
             set_out(out_err, "out of memory");
@@ -216,6 +226,15 @@ KENN_HF_API int kenn_hf_resolve(
         }
         return 1;
     }
+}
+
+int kenn_hf_resolve(const char * ref, int offline, const int32_t * cancel, char ** model, char ** err) {
+    return resolve(ref, offline, cancel, model, nullptr, err);
+}
+
+int kenn_hf_resolve_vision(const char * ref, int offline, const int32_t * cancel, char ** model, char ** projector, char ** err) {
+    *projector = nullptr;
+    return resolve(ref, offline, cancel, model, projector, err);
 }
 
 KENN_HF_API int kenn_hf_cache_dir(char ** out_path, char ** out_err) {

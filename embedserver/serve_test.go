@@ -287,12 +287,15 @@ func TestServeRequestAdmission(t *testing.T) {
 	local := start(Options{})
 	shared := start(Options{AllowedHosts: []string{"other.test", " " + host + " "}, APIKey: "test-key"})
 	for _, tc := range []struct {
-		base, contentType, name, host, auth, origin string
-		ping                                        bool
-		want                                        int
+		base, contentType, name, host, auth, origin, path string
+		ping                                              bool
+		want                                              int
 	}{
 		{base: local, name: "foreign host", host: "rebind.example:1234", contentType: "application/json", want: http.StatusForbidden},
 		{base: local, name: "foreign origin", origin: "https://site.example", contentType: "application/json", want: http.StatusForbidden},
+		{base: local, name: "text plain chat post", path: chatPath, contentType: "text/plain", want: http.StatusUnsupportedMediaType},
+		{base: shared, name: "chat without key", path: chatPath, host: host, want: http.StatusUnauthorized},
+		{base: shared, name: "chat unlisted host", path: chatPath, host: "other.example", auth: auth, want: http.StatusForbidden},
 		{base: local, name: "text plain post", contentType: "text/plain", want: http.StatusUnsupportedMediaType},
 		{base: local, name: "missing content type", contentType: "", want: http.StatusUnsupportedMediaType},
 		{base: local, name: "valid loopback json", origin: "http://127.0.0.1:8080", contentType: "application/json; charset=utf-8", want: http.StatusOK},
@@ -308,6 +311,9 @@ func TestServeRequestAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			called = false
 			method, path, body := http.MethodPost, "/v1/embeddings", `{"model":"nomic-embed-text","input":"hi"}`
+			if tc.path != "" {
+				path = tc.path
+			}
 			if tc.ping {
 				method, path, body = http.MethodGet, "/api/ping", ""
 			}
@@ -332,6 +338,11 @@ func TestServeRequestAdmission(t *testing.T) {
 			require.NoError(t, err)
 			defer res.Body.Close()
 			assert.Equal(t, tc.want, res.StatusCode)
+			if tc.path == chatPath && tc.want == http.StatusUnsupportedMediaType {
+				var body kitError
+				require.NoError(t, json.UnmarshalRead(res.Body, &body))
+				assert.Equal(t, "unsupported_media_type", body.Error.Code)
+			}
 			assert.Equal(t, tc.want == http.StatusOK, called)
 		})
 	}
