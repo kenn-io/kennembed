@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kit/embedlocal/embedgpu"
 	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/provenance"
+	"go.kenn.io/kit/safefileio"
 )
 
 // execute runs kennembed with args in an isolated home and environment, so
@@ -217,9 +218,12 @@ func TestAllowedHostsAndAPIKey(t *testing.T) {
 	home := isolate(t)
 	config := filepath.Join(home, "server.toml")
 	writeConfig(t, config, `allowed_hosts = ["file.example"]`)
-	args := []string{"--config", config, "--data-dir", filepath.Join(home, "data")}
+	args := []string{"--config", config}
 	keyFile := filepath.Join(home, "key")
-	writeConfig(t, keyFile, "file-key\n")
+	key, err := safefileio.CreatePrivateFile(keyFile)
+	require.NoError(t, err)
+	_, err = key.WriteString("file-key\n")
+	require.NoError(t, errors.Join(err, key.Close()))
 	t.Setenv("KENNEMBED_API_KEY_FILE", keyFile)
 	var got embedserver.Options
 	code, _, stderr := execute(t, args, capture(&got))
