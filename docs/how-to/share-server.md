@@ -25,7 +25,9 @@ that only you can read. This won't replace an existing key:
 (set -C; umask 077; mkdir -p ~/.config/kennembed; openssl rand -hex 32 > ~/.config/kennembed/api.key)
 ```
 
-Start the server with your Studio's own name:
+Start the server with your Studio's own name. With an API key, Kennembed
+won't start unless you specify a data directory. Choose a separate one so
+local apps don't find a server that requires a key they don't send.
 
 ```sh
 KENNEMBED_API_KEY_FILE=~/.config/kennembed/api.key kennembed \
@@ -39,8 +41,7 @@ command again after the Studio restarts.
 
 Set the key and these options on this command, not in your shell profile or
 `~/.kenn/kennembed.toml`. Apps on the Studio start their own server, which
-reads both, and they send no key. The separate data directory keeps them from
-finding this one. Models installed in the default directory, including face
+reads both. Models installed in the default directory, including face
 and image models, aren’t available in the shared directory. Install them
 there too. If both servers run, each loads its own copy of the model.
 

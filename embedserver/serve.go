@@ -39,7 +39,7 @@ type Options struct {
 	DataDir, Listen, Library, DefaultModel string
 	// AllowedHosts adds request host names for loopback proxies and requires APIKey.
 	AllowedHosts []string
-	// APIKey, when set, requires a bearer token on every request.
+	// APIKey requires an explicit DataDir and a bearer token on every request.
 	APIKey string
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
@@ -92,6 +92,9 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		return err
 	}
 	if opts.DataDir == "" {
+		if opts.APIKey != "" {
+			return errors.New("a server with an API key requires its own --data-dir because local apps discover the default server and send no key")
+		}
 		opts.DataDir, err = DefaultDir()
 		if err != nil {
 			return err
