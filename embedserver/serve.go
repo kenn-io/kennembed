@@ -2,6 +2,7 @@ package embedserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +36,10 @@ type Options struct {
 	Limits                                 Limits
 	pairs                                  map[string]modelPair
 	DataDir, Listen, Library, DefaultModel string
+	// AllowedHosts adds request host names for loopback proxies and requires APIKey.
+	AllowedHosts []string
+	// APIKey, when set, requires a bearer token on every request.
+	APIKey string
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
 	OnCPUText func()
@@ -67,6 +73,9 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}()
 	if err := opts.Limits.Validate(); err != nil {
 		return err
+	}
+	if len(opts.AllowedHosts) > 0 && opts.APIKey == "" {
+		return errors.New("allowed hosts require an API key")
 	}
 	admission, err := newAdmission(opts.Limits)
 	if err != nil {
@@ -148,7 +157,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !allowLoopbackRequest(w, r, ep) {
+			if !allowLoopbackRequest(w, r, ep, opts) {
 				return
 			}
 			if r.Method == http.MethodPost && (r.URL.Path == "/v1/embed" || r.URL.Path == "/v1/embeddings" || r.URL.Path == "/v1/faces") {
@@ -231,8 +240,8 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	return err
 }
 
-func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endpoint) bool {
-	if !isAllowedLoopbackHost(r.Host, ep) {
+func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endpoint, opts Options) bool {
+	if !isAllowedLoopbackHost(r.Host, ep, opts.AllowedHosts) {
 		http.Error(w, "forbidden host", http.StatusForbidden)
 		return false
 	}
@@ -240,10 +249,15 @@ func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endp
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return false
 	}
+	if opts.APIKey != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+opts.APIKey)) != 1 {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
 	return true
 }
 
-func isAllowedLoopbackHost(host string, ep daemon.Endpoint) bool {
+func isAllowedLoopbackHost(host string, ep daemon.Endpoint, allowed []string) bool {
 	if ep.IsUnix() && (host == "" || strings.EqualFold(host, "unix") || strings.EqualFold(host, "localhost")) {
 		return true
 	}
@@ -253,7 +267,7 @@ func isAllowedLoopbackHost(host string, ep daemon.Endpoint) bool {
 	} else {
 		h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
 	}
-	if strings.EqualFold(h, "localhost") {
+	if strings.EqualFold(h, "localhost") || slices.ContainsFunc(allowed, func(name string) bool { return strings.EqualFold(h, name) }) {
 		return true
 	}
 	ip := net.ParseIP(h)

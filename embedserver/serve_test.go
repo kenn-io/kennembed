@@ -117,11 +117,14 @@ func TestServeDiscoveryAndCancellation(t *testing.T) {
 
 func TestServeRejectsStartup(t *testing.T) {
 	called := false
-	err := serve(t.Context(), Options{DataDir: t.TempDir(), Listen: "0.0.0.0:0"}, func(context.Context, string, string) (engine, error) {
+	load := func(context.Context, string, string) (engine, error) {
 		called = true
 		return nil, errors.New("model must not load")
-	}, daemon.Endpoint.ListenContext)
+	}
+	err := serve(t.Context(), Options{DataDir: t.TempDir(), Listen: "0.0.0.0:0"}, load, daemon.Endpoint.ListenContext)
 	require.ErrorContains(t, err, "loopback")
+	err = serve(t.Context(), Options{DataDir: t.TempDir(), AllowedHosts: []string{"studio.example.ts.net"}}, load, daemon.Endpoint.ListenContext)
+	require.ErrorContains(t, err, "API key")
 	assert.False(t, called)
 }
 
@@ -177,6 +180,15 @@ func startServeWithOptions(t *testing.T, ctx context.Context, opts Options, e en
 	store := daemon.RuntimeStore{Dir: opts.DataDir, Prefix: "kit-embed"}
 	var record daemon.RuntimeRecord
 	require.Eventually(t, func() bool {
+		// Discovery pings without credentials, so wait for publication directly on keyed servers.
+		if opts.APIKey != "" {
+			records, err := store.List()
+			if err != nil || len(records) != 1 {
+				return false
+			}
+			record = records[0]
+			return true
+		}
 		found, _, ok, err := daemon.Discover(t.Context(), store, daemon.DiscoverOptions{})
 		if err != nil || !ok {
 			return false
@@ -294,6 +306,57 @@ func TestServeRejectsForeignHostOriginAndNonJSONPost(t *testing.T) {
 			defer res.Body.Close()
 			assert.Equal(t, tc.wantStatus, res.StatusCode)
 			assert.Equal(t, tc.wantStatus == http.StatusOK, called)
+		})
+	}
+}
+
+func TestServeAllowedHosts(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	called := false
+	e := &fakeEngine{dims: 2, run: func(context.Context, string) ([]float32, int, error) {
+		called = true
+		return []float32{1, 0}, 1, nil
+	}}
+	const host = "studio.example.ts.net"
+	const auth = "Bearer test-key"
+	opts := Options{DataDir: t.TempDir(), AllowedHosts: []string{host}, APIKey: "test-key"}
+	_, record, done := startServeWithOptions(t, ctx, opts, e, daemon.Endpoint.ListenContext)
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	for _, tc := range []struct {
+		name, host, auth, origin string
+		ping                     bool
+		want                     int
+	}{
+		{name: "listed", host: host, auth: auth, want: http.StatusOK},
+		{name: "case and port", host: "Studio.Example.TS.net:443", auth: auth, want: http.StatusOK},
+		{name: "missing key", host: host, want: http.StatusUnauthorized},
+		{name: "wrong key", host: host, auth: "Bearer fake-key", want: http.StatusUnauthorized},
+		{name: "loopback", host: "127.0.0.1", want: http.StatusUnauthorized},
+		{name: "ping", host: host, ping: true, want: http.StatusUnauthorized},
+		{name: "unlisted", host: "other.example", auth: auth, want: http.StatusForbidden},
+		{name: "foreign origin", host: host, auth: auth, origin: "https://other.example", want: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called = false
+			method, path, body := http.MethodPost, "/v1/embeddings", `{"model":"nomic-embed-text","input":"hi"}`
+			if tc.ping {
+				method, path, body = http.MethodGet, "/api/ping", ""
+			}
+			req, err := http.NewRequestWithContext(t.Context(), method, record.Endpoint().BaseURL()+path, strings.NewReader(body))
+			require.NoError(t, err)
+			req.Host = tc.host
+			req.Header.Set("Content-Type", "application/json")
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			require.NoError(t, err)
+			defer res.Body.Close()
+			assert.Equal(t, tc.want, res.StatusCode)
+			assert.Equal(t, tc.want == http.StatusOK, called)
 		})
 	}
 }

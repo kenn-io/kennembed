@@ -20,6 +20,7 @@ import (
 	"github.com/kenn-io/kennembed/internal/gpuprobe"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
+	"go.kenn.io/kit/secretref"
 )
 
 func main() {
@@ -62,6 +63,7 @@ func lowerToBackground() {
 // The environment variable KENNEMBED_<KEY> overrides the file too.
 var configSettings = []struct{ key, flag string }{
 	{"listen", "listen"},
+	{"allowed_hosts", "allowed-hosts"},
 	{"data_dir", "data-dir"},
 	{"library", "library"},
 	{"model", "model"},
@@ -106,7 +108,8 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 		Short: "Serve local text, image and face embeddings on loopback",
 		Long: "kennembed serves text embeddings with llama.cpp and image and face embeddings with ONNX Runtime on a loopback HTTP port.\n\n" +
 			"Settings come from flags, then KENNEMBED_<KEY> environment variables, then the config file (default ~/.kenn/kennembed.toml) " +
-			"with top-level server and throughput settings and optional model_pairs tables.",
+			"with top-level server and throughput settings and optional model_pairs tables.\n\n" +
+			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request.",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 0 {
 				return usageError{errors.New("unexpected positional arguments")}
@@ -140,6 +143,15 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			if resolveModel != "" {
 				return runResolveModel(cmd, opts, resolveModel, offline)
 			}
+			ref, err := secretref.FromEnv("KENNEMBED_API_KEY")
+			if err != nil {
+				return usageError{err}
+			}
+			key, err := ref.Resolve()
+			if err != nil {
+				return usageError{err}
+			}
+			opts.APIKey = key.Value
 			// Serve prints its own errors.
 			return serve(ctx, opts)
 		},
@@ -148,6 +160,7 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 	flags := cmd.Flags()
 	flags.String("config", "", "config file (default ~/.kenn/kennembed.toml)")
 	flags.String("listen", "", "loopback listen address (default 127.0.0.1:0)")
+	flags.StringSlice("allowed-hosts", nil, "additional request host names behind a loopback proxy (comma-separated, requires an API key)")
 	flags.String("data-dir", "", "data directory (default ~/.kenn/embeddings)")
 	flags.String("library", "", "ONNX Runtime library path (default beside the executable)")
 	flags.String("model", "", "text model for requests that name none: local GGUF path, ollama:<name>[:tag], or HF <user>/<repo>[:quant] (falls back to nomic-embed-text when empty)")
@@ -232,12 +245,13 @@ func loadOptions(cmd *cobra.Command) (embedserver.Options, error) {
 		}
 	}
 	var cfg struct {
-		Limits     embedserver.Limits      `mapstructure:",squash"`
-		ModelPairs []embedserver.ModelPair `mapstructure:"model_pairs"`
-		Listen     string                  `mapstructure:"listen"`
-		DataDir    string                  `mapstructure:"data_dir"`
-		Library    string                  `mapstructure:"library"`
-		Model      string                  `mapstructure:"model"`
+		AllowedHosts []string                `mapstructure:"allowed_hosts"`
+		Limits       embedserver.Limits      `mapstructure:",squash"`
+		ModelPairs   []embedserver.ModelPair `mapstructure:"model_pairs"`
+		Listen       string                  `mapstructure:"listen"`
+		DataDir      string                  `mapstructure:"data_dir"`
+		Library      string                  `mapstructure:"library"`
+		Model        string                  `mapstructure:"model"`
 	}
 	if err := v.UnmarshalExact(&cfg); err != nil {
 		return embedserver.Options{}, fmt.Errorf("config %s: %w", path, err)
@@ -264,6 +278,9 @@ func loadOptions(cmd *cobra.Command) (embedserver.Options, error) {
 		}
 	}
 	opts := embedserver.Options{Listen: cfg.Listen, DataDir: cfg.DataDir, Library: cfg.Library, DefaultModel: cfg.Model, Limits: cfg.Limits}
+	if len(cfg.AllowedHosts) > 0 {
+		opts.AllowedHosts = cfg.AllowedHosts
+	}
 	if len(cfg.ModelPairs) > 0 {
 		if err := opts.SetModelPairs(cfg.ModelPairs, dir); err != nil {
 			return embedserver.Options{}, fmt.Errorf("config %s: %w", path, err)
