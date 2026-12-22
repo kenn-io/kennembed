@@ -4,7 +4,7 @@ Run local text, image and face embeddings over a loopback HTTP API. Text runs
 on llama.cpp with Metal, Vulkan, CUDA or CPU. ONNX Runtime handles images and
 faces. Installed models work offline.
 
-Use `--resolve-model Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0` to download the image reader, then send images to `/v1/chat/completions` for descriptions and visible text.
+Use `--resolve-model Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0` to download the image reader, then send images to `/v1/chat/completions` for descriptions and visible text. Send one inline JPEG or PNG up to 20 MiB, 4,194,304 pixels, and 4,096 pixels per side. The reader shrinks large images and may miss small print.
 
 By default, one text model, image reader, or text/image pair stays loaded at a time. While a photo is being read, embedding requests get a 429 "busy" response, and alternating the two reloads a model each time. Use `--max-resident-models 2` to keep an embedding model and the image reader loaded together; this uses about 2.3 GB more memory.
 

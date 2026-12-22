@@ -132,21 +132,6 @@
                                 },
                                 "text": {
                                   "type": "string"
-                                },
-                                "image_url": {
-                                  "type": [
-                                    "null",
-                                    "object"
-                                  ],
-                                  "properties": {
-                                    "url": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "url"
-                                  ],
-                                  "additionalProperties": false
                                 }
                               },
                               "required": [
@@ -188,9 +173,6 @@
                                   "enum": [
                                     "image_url"
                                   ]
-                                },
-                                "text": {
-                                  "type": "string"
                                 },
                                 "image_url": {
                                   "type": [

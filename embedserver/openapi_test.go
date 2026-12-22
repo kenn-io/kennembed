@@ -61,6 +61,8 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 		messages.MinItems, messages.MaxItems = new(1), new(1)
 		messages.Items.Properties["role"].Enum = []any{"user"}
 		textPart, imagePart := wireSchema(t, chatPart{}), wireSchema(t, chatPart{})
+		delete(textPart.Properties, "image_url")
+		delete(imagePart.Properties, "text")
 		textPart.Properties["type"].Enum = []any{"text"}
 		imagePart.Properties["type"].Enum = []any{"image_url"}
 		messages.Items.Properties["content"] = &schema{Type: "array", PrefixItems: []*schema{textPart, imagePart}, MinItems: new(2), MaxItems: new(2)}
@@ -220,6 +222,13 @@ func TestChatSchemaPartOrder(t *testing.T) {
 
 	messages := body["messages"].([]any)
 	parts := messages[0].(map[string]any)["content"].([]any)
+	text, photo := parts[0].(map[string]any), parts[1].(map[string]any)
+	text["image_url"] = photo["image_url"]
+	require.Error(t, resolved.Validate(body))
+	delete(text, "image_url")
+	photo["text"] = text["text"]
+	require.Error(t, resolved.Validate(body))
+	delete(photo, "text")
 	parts[0], parts[1] = parts[1], parts[0]
 	require.Error(t, resolved.Validate(body))
 }

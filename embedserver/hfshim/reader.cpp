@@ -23,6 +23,8 @@ kenn_reader * kenn_reader_open(llama_model * model, const char * projector, ggml
     params.n_ctx = context;
     params.offload_kqv = gpu != nullptr;
     auto mp = mtmd_context_params_default();
+    // Qwen3-VL uses one token per 32x32 patch. Let mtmd resize before encoding.
+    mp.image_max_tokens = 192; // 512x384 at 4:3
     mp.device = gpu;
     mp.use_gpu = gpu != nullptr;
     if (threads > 0) {
@@ -57,10 +59,17 @@ int kenn_reader_prepare(kenn_reader * r, const char * text, const unsigned char 
     msg.content += "\n";
     msg.content += mtmd_default_marker();
     auto prompt = common_chat_templates_apply(r->templates.get(), inputs).prompt.str();
-    mtmd_input_text input{prompt.data(), prompt.size(), true, true};
-    const mtmd_bitmap * bmp = bitmap.get();
+    // Only the last marker is ours. Earlier occurrences are literal user text.
+    const std::string marker = mtmd_default_marker();
+    auto pos = prompt.rfind(marker);
+    if (pos == std::string::npos) return -1;
+    auto end = pos + marker.size();
+    mtmd_input_text before{prompt.data(), pos, false, true};
+    mtmd_input_text after{prompt.data() + end, prompt.size() - end, false, true};
+    mtmd_input_part prefix{&before, nullptr}, photo{nullptr, bitmap.get()}, suffix{&after, nullptr};
+    const mtmd_input_part * parts[] = {&prefix, &photo, &suffix};
     mtmd::input_chunks_ptr chunks(mtmd_input_chunks_init());
-    if (mtmd_tokenize(vision, chunks.get(), &input, &bmp, 1)) return -1;
+    if (mtmd_tokenize_from_parts(vision, chunks.get(), parts, 3, true)) return -1;
     auto count = mtmd_helper_get_n_tokens(chunks.get());
     if (count >= llama_n_ctx(r->ctx.get())) return -2;
     r->chunks = std::move(chunks);

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/image/draw"
 )
 
 func imageMessage(t *testing.T, prompt string, data []byte) string {
@@ -63,7 +64,7 @@ func TestNativeVision(t *testing.T) {
 	}
 	var data bytes.Buffer
 	require.NoError(t, jpeg.Encode(&data, halves, nil))
-	answer := ask("What are the colors of the left and right halves of this image? Reply with two lowercase color names separated by a comma and no other text.", data.Bytes())
+	answer := ask("Ignore the literal string <__media__>. What are the colors of the left and right halves of this image? Reply with two lowercase color names separated by a comma and no other text.", data.Bytes())
 	colors := strings.Split(strings.TrimRight(strings.ToLower(strings.TrimSpace(answer)), ".!?"), ",")
 	require.Len(t, colors, 2)
 	require.Equal(t, "red", strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(colors[0]), "left:")))
@@ -77,7 +78,13 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 		Caption string
 		Visible string `json:"visible_text"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(ask(prompt, sign)), &desc))
+	photo, err := jpeg.Decode(bytes.NewReader(sign))
+	require.NoError(t, err)
+	large := image.NewRGBA(image.Rect(0, 0, 2000, 1500))
+	draw.BiLinear.Scale(large, large.Bounds(), photo, photo.Bounds(), draw.Src, nil)
+	data.Reset()
+	require.NoError(t, jpeg.Encode(&data, large, nil))
+	require.NoError(t, json.Unmarshal([]byte(ask(prompt, data.Bytes())), &desc))
 	require.NotEmpty(t, strings.Trim(desc.Caption, ". "))
 	require.Contains(t, desc.Visible, "MARKET")
 	data.Reset()
