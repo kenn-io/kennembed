@@ -34,7 +34,7 @@ type hfShim struct {
 
 	resolve       func(repo string, offline int32, cancelFlag *int32, outPath **byte, outErr **byte) int32
 	vision        func(string, int32, *int32, **byte, **byte, **byte) int32
-	readerOpen    func(uintptr, string, uintptr, int32, int32) uintptr
+	readerOpen    func(uintptr, string, uintptr, int32, int32, int32) uintptr
 	readerPrepare func(uintptr, string, *byte, uintptr) int32
 	readerRun     func(uintptr, int32, *int32, **byte) int32
 	readerClose   func(uintptr)
@@ -201,14 +201,18 @@ func (s *hfShim) cachePath() (string, error) {
 // alias mapping, error propagation, and local-path bypass without native code.
 type hfResolver func(ctx context.Context, ref string, offline bool) (string, error)
 
-// ResolveModel returns the reader and projector paths on separate lines for the vision model.
+// ResolveModel returns the reader and projector paths on separate lines for Qwen.
+// Use Options.ResolveModel for GLM-OCR, which requires a data directory.
 // It resolves a text model name (built-in alias, ollama:<name>[:tag],
 // local GGUF file path with any extension, or Hugging Face "<user>/<repo>[:quant]")
 // to a local GGUF file path. Local file paths and Ollama store references
 // bypass the Hugging Face shim completely.
 func ResolveModel(ctx context.Context, library, name string, offline bool) (string, error) {
-	if strings.TrimSpace(name) == visionModel {
-		model, projector, err := resolveVision(ctx, library, offline)
+	if spec, ok := readerFor(strings.TrimSpace(name)); ok {
+		if spec.model != nil {
+			return "", fmt.Errorf("use Options.ResolveModel to resolve %s in the data directory", spec.name)
+		}
+		model, projector, err := (engineEnv{library: library}).resolveVision(ctx, spec, offline)
 		if err != nil {
 			return "", err
 		}

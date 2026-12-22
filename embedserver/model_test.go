@@ -79,8 +79,8 @@ func TestModelsDiscoverCompleteFiles(t *testing.T) {
 	for _, tc := range []struct {
 		model, response string
 	}{
-		{"", `{"models":["nomic-embed-text","` + visionModel + `"],"default":"` + embedassets.DefaultTextHFRef + `"}`},
-		{embedassets.FaceModel, `{"models":["nomic-embed-text","` + visionModel + `","auraface-v1"],"default":"` + embedassets.DefaultTextHFRef + `"}`},
+		{"", `{"models":["nomic-embed-text","` + visionModel + `","` + ocrModel + `"],"default":"` + embedassets.DefaultTextHFRef + `"}`},
+		{embedassets.FaceModel, `{"models":["nomic-embed-text","` + visionModel + `","` + ocrModel + `","auraface-v1"],"default":"` + embedassets.DefaultTextHFRef + `"}`},
 	} {
 		if tc.model != "" {
 			// Discovery checks file sizes. These sparse fixtures are never loaded for inference.

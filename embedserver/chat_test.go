@@ -72,25 +72,29 @@ func TestChatDecode(t *testing.T) {
 		return 7
 	}
 	body := strings.Replace(chatBody, `"hello"`, `"ignored","text":"read \ud800"`, 1)
-	require.Equal(t, 200, chatPost(t.Context(), m, body).Code)
+	for _, name := range []string{visionModel, ocrModel} {
+		require.Equal(t, 200, chatPost(t.Context(), m, strings.Replace(body, visionModel, name, 1)).Code)
+	}
 }
 
 func TestChatFailureLog(t *testing.T) {
 	m := openTestModels(t)
 	defer func() { require.NoError(t, m.Close()) }()
-	check := func(status int, code, detail string) {
+	check := func(model string, status int, code, detail string) {
 		t.Helper()
 		var log bytes.Buffer
 		w := httptest.NewRecorder()
-		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(chatBody)), m, &log)
+		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(strings.Replace(chatBody, visionModel, model, 1))), m, &log)
 		requireChatError(t, w, status, code)
 		require.NotContains(t, w.Body.String(), detail)
 		require.Equal(t, "inference failed: "+detail+"\n", log.String())
 	}
-	m.openReader = func(context.Context, engineEnv) (*reader, error) { return nil, errors.New("load failed") }
-	check(424, "model_unavailable", "load failed")
-	fakeReader(m).readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return 0 }
-	check(500, "internal_error", "reader tokenization failed")
+	for _, name := range []string{visionModel, ocrModel} {
+		m.openReader = func(context.Context, engineEnv) (*reader, error) { return nil, errors.New("load failed") }
+		check(name, 424, "model_unavailable", "load failed")
+		fakeReader(m).readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return 0 }
+		check(name, 500, "internal_error", "reader tokenization failed")
+	}
 }
 
 func TestChat(t *testing.T) {
@@ -100,7 +104,7 @@ func TestChat(t *testing.T) {
 	shim := fakeReader(m)
 	sign, err := os.ReadFile("testdata/sign.jpg")
 	require.NoError(t, err)
-	require.Equal(t, 200, chatPost(t.Context(), m, imageMessage(t, "read", sign)).Code)
+	require.Equal(t, 200, chatPost(t.Context(), m, imageMessage(t, visionModel, "read", "jpeg", 2048, sign)).Code)
 	ctx, release := chatRequestContext(t, 6)
 	w := chatPost(ctx, m, chatBody)
 	release()
@@ -125,6 +129,23 @@ func TestChat(t *testing.T) {
 	shim.readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return -2 }
 	w = chatPost(t.Context(), m, body)
 	requireChatError(t, w, 413, "context_length_exceeded")
+}
+
+func TestChatReaderLimits(t *testing.T) {
+	m := openTestModels(t)
+	defer func() { require.NoError(t, m.Close()) }()
+	fakeReader(m)
+	for _, size := range []image.Point{{4097, 1}, {1, 4097}, {5120, 2880}, {2049, 2048}, {8193, 1}} {
+		var buf bytes.Buffer
+		require.NoError(t, png.Encode(&buf, image.NewGray(image.Rectangle{Max: size})))
+		body := imageMessage(t, visionModel, "read", "png", 1, buf.Bytes())
+		require.Equal(t, 413, chatPost(t.Context(), m, body).Code, size)
+		want := 200
+		if size.X > 8192 {
+			want = 413
+		}
+		require.Equal(t, want, chatPost(t.Context(), m, strings.Replace(body, visionModel, ocrModel, 1)).Code, size)
+	}
 }
 
 func TestChatValidation(t *testing.T) {
@@ -179,6 +200,9 @@ func TestChatValidation(t *testing.T) {
 		{"text after image", strings.Replace(imageBody, `]}`, `,{"type":"text","text":"end"}]}`, 1), 400},
 		{"stream", strings.TrimSuffix(chatBody, "}") + `,"stream":true}`, 400},
 		{"stream false", strings.TrimSuffix(chatBody, "}") + `,"stream":false}`, 400},
+		{"image before text", content(`[{"type":"image_url","image_url":{"url":"` + inline(1, 1) + `"}},{"type":"text","text":"read"}]`), 400},
+		{"wrong image type", strings.Replace(imageBody, `"type":"image_url"`, `"type":"text"`, 1), 400},
+		{"corrupt PNG", withImages("data:image/png;base64,AAAA"), 400},
 		{"model", strings.Replace(chatBody, visionModel, "other", 1), 400},
 		{"zero tokens", strings.TrimSuffix(chatBody, "}") + `,"max_tokens":0}`, 400},
 		{"role", strings.Replace(chatBody, "user", "system", 1), 400},
@@ -249,6 +273,27 @@ func TestChatReaderEviction(t *testing.T) {
 	chat()
 	require.NoError(t, m.Close())
 	require.Equal(t, []string{"close reader", "open text", "close text", "close reader"}, events)
+	m = openTestModels(t)
+	m.setLimits(Limits{MaxResidentModels: 1})
+	defer func() { require.NoError(t, m.Close()) }()
+	fakeReader(m)
+	original := m.openReader
+	var loaded []string
+	m.openReader = func(ctx context.Context, env engineEnv) (*reader, error) {
+		loaded = append(loaded, env.modelName)
+		return original(ctx, env)
+	}
+	for _, name := range []string{visionModel, ocrModel, visionModel} {
+		ctx, release := chatRequestContext(t, 0)
+		w := chatPost(ctx, m, strings.Replace(chatBody, visionModel, name, 1))
+		release()
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"model":"`+name+`"`)
+		require.Len(t, m.textSlots, 1)
+		require.Contains(t, m.textSlots, name)
+		require.NotNil(t, m.textSlots[name].reader)
+	}
+	require.Equal(t, []string{visionModel, ocrModel, visionModel}, loaded)
 }
 
 func TestChatCancellationHoldsReader(t *testing.T) {
@@ -266,7 +311,9 @@ func TestChatCancellationHoldsReader(t *testing.T) {
 			return run(h, n, flag, out)
 		}
 		done := make(chan error, 2)
-		start := func(ctx context.Context) { go func() { _, err := m.chat(ctx, "hello", nil, 1); done <- err }() }
+		start := func(ctx context.Context) {
+			go func() { _, err := m.chat(ctx, readers[0], "hello", nil, 1); done <- err }()
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		start(ctx)
 		flag := <-entered

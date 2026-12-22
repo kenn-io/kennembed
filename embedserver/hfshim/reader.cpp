@@ -7,6 +7,7 @@
 #include <mutex>
 
 struct kenn_reader {
+    bool image_first;
     llama_context_ptr ctx;
     mtmd::context_ptr vision;
     common_chat_templates_ptr templates;
@@ -14,17 +15,18 @@ struct kenn_reader {
     mtmd::input_chunks_ptr chunks;
 };
 
-kenn_reader * kenn_reader_open(llama_model * model, const char * projector, ggml_backend_device * gpu, int threads, int context) try {
+kenn_reader * kenn_reader_open(llama_model * model, const char * projector, ggml_backend_device * gpu, int threads, int context, int image_first) try {
     // mtmd's default debug logger prints user prompts to stderr.
     static std::once_flag logs;
     std::call_once(logs, [] { mtmd_helper_log_set([](ggml_log_level, const char *, void *) {}, nullptr); });
     auto r = std::make_unique<kenn_reader>();
+    r->image_first = image_first != 0;
     auto params = llama_context_default_params();
     params.n_ctx = context;
     params.offload_kqv = gpu != nullptr;
     auto mp = mtmd_context_params_default();
     // Qwen3-VL uses one token per 32x32 patch. Let mtmd resize before encoding.
-    mp.image_max_tokens = 192; // 512x384 at 4:3
+    if (!r->image_first) mp.image_max_tokens = 192; // 512x384 at 4:3
     mp.device = gpu;
     mp.use_gpu = gpu != nullptr;
     if (threads > 0) {
@@ -53,15 +55,17 @@ int kenn_reader_prepare(kenn_reader * r, const char * text, const unsigned char 
     common_chat_templates_inputs inputs;
     auto & msg = inputs.messages.emplace_back();
     msg.role = "user";
-    msg.content = text;
+    msg.content = r->image_first ? std::string(mtmd_default_marker()) + text : text;
     bitmap.reset(mtmd_helper_bitmap_init_from_buf(vision, image, size, false, mtmd_helper_init_opt_default()).bitmap);
     if (!bitmap) return -1;
-    msg.content += "\n";
-    msg.content += mtmd_default_marker();
+    if (!r->image_first) {
+        msg.content += "\n";
+        msg.content += mtmd_default_marker();
+    }
     auto prompt = common_chat_templates_apply(r->templates.get(), inputs).prompt.str();
-    // Only the last marker is ours. Earlier occurrences are literal user text.
+    // The template wraps our marker and any literal markers in the user text.
     const std::string marker = mtmd_default_marker();
-    auto pos = prompt.rfind(marker);
+    auto pos = r->image_first ? prompt.find(marker) : prompt.rfind(marker);
     if (pos == std::string::npos) return -1;
     auto end = pos + marker.size();
     mtmd_input_text before{prompt.data(), pos, false, true};

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -15,42 +17,64 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal/embedgpu"
 	"golang.org/x/image/draw"
 )
 
-func imageMessage(t *testing.T, prompt string, data []byte) string {
+func imageMessage(t *testing.T, model, prompt, media string, tokens int, data []byte) string {
 	t.Helper()
 	text, err := json.Marshal(prompt)
 	require.NoError(t, err)
-	return `{"model":"` + visionModel + `","messages":[{"role":"user","content":[{"type":"text","text":` + string(text) + `},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,` + base64.StdEncoding.EncodeToString(data) + `"}}]}],"max_completion_tokens":2048}`
+	return `{"model":"` + model + `","messages":[{"role":"user","content":[{"type":"text","text":` + string(text) + `},{"type":"image_url","image_url":{"url":"data:image/` + media + `;base64,` + base64.StdEncoding.EncodeToString(data) + `"}}]}],"max_completion_tokens":` + fmt.Sprint(tokens) + `}`
 }
 
-func TestNativeVision(t *testing.T) {
+func nativeReader(t *testing.T, kind, name string) (*models, *reader) {
+	t.Helper()
 	library := os.Getenv("KIT_EMBED_TEST_LIBRARY")
-	if library == "" || os.Getenv("KIT_EMBED_TEST_VISION") != "1" {
-		t.Skip("set KIT_EMBED_TEST_LIBRARY and KIT_EMBED_TEST_VISION=1")
+	if library == "" || os.Getenv("KIT_EMBED_TEST_"+kind) != "1" {
+		t.Skip("set KIT_EMBED_TEST_LIBRARY and the requested native test flag")
 	}
-	m, err := openModelsContext(t.Context(), t.TempDir(), library, "", os.Stderr)
+	dir := os.Getenv("KIT_EMBED_TEST_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	m, err := openModelsContext(t.Context(), dir, library, "", os.Stderr)
 	require.NoError(t, err)
+	if kind == "OCR" && os.Getenv("KIT_EMBED_TEST_OCR_CPU") == "1" {
+		m.env.probe = embedgpu.Report{}
+	}
 	m.setLimits(Limits{})
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	start := time.Now()
-	r, err := m.openReader(t.Context(), m.env)
+	env := m.env
+	env.modelName = name
+	r, err := m.openReader(t.Context(), env)
 	require.NoError(t, err)
 	t.Log("cold load", time.Since(start), r.device.placement())
 	m.openReader = func(context.Context, engineEnv) (*reader, error) { return r, nil }
+	return m, r
+}
+
+func nativeChat(t *testing.T, m *models, body string) chatResponse {
+	t.Helper()
+	start := time.Now()
+	w := httptest.NewRecorder()
+	serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(body)), m, os.Stderr)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var reply chatResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+	require.Len(t, reply.Choices, 1)
+	t.Log(time.Since(start), reply.Usage, reply.Choices[0].Message.Content)
+	require.Equal(t, "stop", reply.Choices[0].FinishReason)
+	return reply
+}
+
+func TestNativeVision(t *testing.T) {
+	m, r := nativeReader(t, "VISION", visionModel)
 	ask := func(prompt string, data []byte) string {
 		t.Helper()
-		start := time.Now()
-		w := httptest.NewRecorder()
-		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(imageMessage(t, prompt, data))), m, os.Stderr)
-		require.Equal(t, 200, w.Code, w.Body.String())
-		var reply chatResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
-		require.Len(t, reply.Choices, 1)
-		t.Log(time.Since(start), reply.Usage, reply.Choices[0].Message.Content)
-		require.Equal(t, "stop", reply.Choices[0].FinishReason)
-		return reply.Choices[0].Message.Content
+		body := imageMessage(t, visionModel, prompt, "jpeg", 2048, data)
+		return nativeChat(t, m, body).Choices[0].Message.Content
 	}
 	halves := image.NewRGBA(image.Rect(0, 0, 64, 32))
 	for y := range 32 {
@@ -90,9 +114,63 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 	data.Reset()
 	require.NoError(t, jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 2048, 2048)), nil))
 	n := r.shim.readerPrepare(r.handle, prompt, &data.Bytes()[0], uintptr(data.Len()))
-	t.Log("input tokens at pixel cap", n)
+	t.Log("input tokens at 2048x2048", n)
 	require.Positive(t, n)
 	require.LessOrEqual(t, n+2048, int32(readerContext))
-	_, err = m.chat(t.Context(), strings.Repeat(" word", readerContext), sign, 1)
+	_, err = m.chat(t.Context(), readers[0], strings.Repeat(" word", readerContext), sign, 1)
 	require.ErrorIs(t, err, errContextLength)
+}
+
+func TestNativeOCR(t *testing.T) {
+	m, r := nativeReader(t, "OCR", ocrModel)
+	screenshot, err := os.Open("testdata/screenshot.png")
+	require.NoError(t, err)
+	img, err := png.Decode(screenshot)
+	require.NoError(t, err)
+	require.NoError(t, screenshot.Close())
+	large := image.NewRGBA(image.Rect(0, 0, 5120, 2880))
+	draw.Draw(large, large.Bounds(), image.White, image.Point{}, draw.Src)
+	// Scale the fixture’s 46-pixel letters to 28 pixels (14 at 2x).
+	draw.BiLinear.Scale(large, image.Rect(0, 0, 1152, 648), img, img.Bounds(), draw.Src, nil)
+	var largePNG bytes.Buffer
+	require.NoError(t, png.Encode(&largePNG, large))
+	for _, tc := range []struct {
+		file, media string
+		want        []string
+		data        []byte
+	}{
+		{"testdata/sign.jpg", "jpeg", []string{"MARKET"}, nil},
+		{"testdata/screenshot.png", "png", []string{"Quarterly invoice 48213", "Settings > Notifications"}, nil},
+		{"5120x2880 screenshot", "png", []string{"Quarterly invoice 48213", "Settings > Notifications"}, largePNG.Bytes()},
+	} {
+		data := tc.data
+		if data == nil {
+			data, err = os.ReadFile(tc.file)
+			require.NoError(t, err)
+		}
+		prompt := "Text Recognition:"
+		if tc.media == "jpeg" {
+			prompt += " <__media__>"
+		}
+		n := r.shim.readerPrepare(r.handle, prompt, &data[0], uintptr(len(data)))
+		t.Log(tc.file, "input tokens", n)
+		require.Positive(t, n)
+		require.LessOrEqual(t, n+4096, int32(readerContext))
+		body := imageMessage(t, ocrModel, prompt, tc.media, 4096, data)
+		reply := nativeChat(t, m, body)
+		for _, want := range tc.want {
+			require.Contains(t, reply.Choices[0].Message.Content, want)
+		}
+	}
+}
+
+func TestNativeOCRBlank(t *testing.T) {
+	m, _ := nativeReader(t, "OCR", ocrModel)
+	blank := image.NewGray(image.Rect(0, 0, 800, 600))
+	draw.Draw(blank, blank.Bounds(), image.White, image.Point{}, draw.Src)
+	var data bytes.Buffer
+	require.NoError(t, png.Encode(&data, blank))
+	body := imageMessage(t, ocrModel, "Text Recognition:", "png", 32, data.Bytes())
+	reply := nativeChat(t, m, body)
+	require.Less(t, reply.Usage.Completion, 20)
 }

@@ -54,7 +54,7 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 	}
 	switch value.(type) {
 	case chatRequest:
-		s.Properties["model"].Enum = []any{visionModel}
+		s.Properties["model"].Enum = []any{visionModel, ocrModel}
 		s.Properties["max_completion_tokens"].Minimum = new(1.0)
 		messages := s.Properties["messages"]
 		messages.Type, messages.Types = "array", nil
@@ -99,7 +99,7 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 	return s
 }
 
-func (*fakeEngine) chat(context.Context, string, []byte, int) (completion, error) {
+func (*fakeEngine) chat(context.Context, readerSpec, string, []byte, int) (completion, error) {
 	return completion{"red, blue", "stop", 5, 3}, nil
 }
 

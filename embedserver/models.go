@@ -239,7 +239,7 @@ func (m *models) textModelFor(ctx context.Context, name string) (*model, error) 
 		return nil, err
 	}
 	name = m.textModelName(name)
-	if strings.TrimSpace(name) == visionModel {
+	if _, ok := readerFor(strings.TrimSpace(name)); ok {
 		return nil, errNotEmbeddingModel
 	}
 	if !embedassets.ValidTextModelName(name) {

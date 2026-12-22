@@ -14,6 +14,7 @@ import (
 
 const (
 	visionModel   = "Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0"
+	ocrModel      = "ggml-org/GLM-OCR-GGUF:Q8_0"
 	readerContext = 8192
 )
 
@@ -22,16 +23,47 @@ var (
 	errReaderInput   = errors.New("invalid image or prompt")
 )
 
-func resolveVision(ctx context.Context, library string, offline bool) (string, string, error) {
+type readerSpec struct {
+	name             string
+	imageFirst       bool
+	model, projector *embedassets.Asset
+}
+
+var ocrWeights = embedassets.Asset{Name: "GLM-OCR-Q8_0.gguf", Size: 950433408, URL: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/65a42de1148dbed2297e922b5dbc7d9b70c36578/GLM-OCR-Q8_0.gguf", Digest: "45bc244a6446aff850521dc41f18bc8d7105ad5f0c2c8c28af04e7cc4f4d50b1"}
+var ocrProjector = embedassets.Asset{Name: "mmproj-GLM-OCR-Q8_0.gguf", Size: 484403648, URL: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/65a42de1148dbed2297e922b5dbc7d9b70c36578/mmproj-GLM-OCR-Q8_0.gguf", Digest: "9c4b58e33e316ed142eb5dcb41abec3844d3e6e5dc361ffb782c3fa9d175141f"}
+var readers = []readerSpec{{name: visionModel}, {name: ocrModel, imageFirst: true, model: &ocrWeights, projector: &ocrProjector}}
+
+func readerFor(name string) (readerSpec, bool) {
+	for _, spec := range readers {
+		if spec.name == name {
+			return spec, true
+		}
+	}
+	return readerSpec{}, false
+}
+
+func (env engineEnv) resolveVision(ctx context.Context, spec readerSpec, offline bool) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	shim, err := loadHFShim(filepath.Dir(library))
+	if spec.model != nil {
+		cache := filepath.Join(env.dir, "glm-ocr")
+		paths := make([]string, 0, 2)
+		for _, asset := range []*embedassets.Asset{spec.model, spec.projector} {
+			path, err := resolveBuiltinVision(ctx, cache, *asset, offline)
+			if err != nil {
+				return "", "", err
+			}
+			paths = append(paths, path)
+		}
+		return paths[0], paths[1], nil
+	}
+	shim, err := loadHFShim(filepath.Dir(env.library))
 	if err != nil {
 		return "", "", err
 	}
 	var projector string
-	model, err := resolveTextModelPath(ctx, library, visionModel, offline, func(ctx context.Context, ref string, off bool) (string, error) {
+	model, err := resolveTextModelPath(ctx, env.library, spec.name, offline, func(ctx context.Context, ref string, off bool) (string, error) {
 		path, err := shim.resolvePaths(ctx, ref, off, &projector)
 		if err == nil {
 			err = embedassets.ValidateGGUFFile(projector)
@@ -61,8 +93,8 @@ type completion struct {
 	input, output int
 }
 
-func (m *models) chat(ctx context.Context, text string, image []byte, limit int) (completion, error) {
-	slot, err := m.getOrCreateTextSlot(ctx, canonicalTextSlotKey(visionModel))
+func (m *models) chat(ctx context.Context, spec readerSpec, text string, image []byte, limit int) (completion, error) {
+	slot, err := m.getOrCreateTextSlot(ctx, canonicalTextSlotKey(spec.name))
 	if err != nil {
 		return completion{}, err
 	}
@@ -83,7 +115,9 @@ func (m *models) chat(ctx context.Context, text string, image []byte, limit int)
 		if err = m.loads.acquire(ctx); err != nil {
 			return completion{}, err
 		}
-		r, err := m.openReader(ctx, m.env)
+		env := m.env
+		env.modelName = spec.name
+		r, err := m.openReader(ctx, env)
 		m.loads.release()
 		if err != nil {
 			return completion{}, &modelLoadError{err}
@@ -91,7 +125,7 @@ func (m *models) chat(ctx context.Context, text string, image []byte, limit int)
 		m.slotsMu.Lock()
 		slot.reader = r
 		m.slotsMu.Unlock()
-		_, _ = fmt.Fprintln(m.log, visionModel+" runs on "+r.device.placement())
+		_, _ = fmt.Fprintln(m.log, spec.name+" runs on "+r.device.placement())
 		if r.device.isCPU && m.onCPUText != nil {
 			m.onCPUTextOnce.Do(m.onCPUText)
 		}

@@ -138,8 +138,10 @@ func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool)
 			return "", err
 		}
 	}
-	p, ok := o.pairs[ref]
-	if !ok {
+	spec, ok := readerFor(strings.TrimSpace(ref))
+	reader := ok && spec.model != nil
+	p, pair := o.pairs[ref]
+	if !reader && !pair {
 		return ResolveModel(ctx, o.Library, ref, offline)
 	}
 	if o.DataDir == "" {
@@ -148,6 +150,17 @@ func (opts *Options) ResolveModel(ctx context.Context, ref string, offline bool)
 			return "", err
 		}
 		o.DataDir = dir
+	}
+	if reader {
+		dir, err := filepath.Abs(o.DataDir)
+		if err != nil {
+			return "", err
+		}
+		model, projector, err := (engineEnv{library: o.Library, dir: dir}).resolveVision(ctx, spec, offline)
+		if err != nil {
+			return "", err
+		}
+		return model + "\n" + projector, nil
 	}
 	if _, _, err := p.resolve(ctx, o.DataDir, o.Library, offline); err != nil {
 		return "", err
@@ -170,7 +183,7 @@ func (p modelPair) resolve(ctx context.Context, dir, library string, offline boo
 	}
 	vision := p.Vision
 	if p.Name == nomicPair {
-		vision, err = resolveBuiltinVision(ctx, dir, nomicVision, offline)
+		vision, err = resolveBuiltinVision(ctx, filepath.Join(dir, nomicPair), nomicVision, offline)
 	} else {
 		err = verifyEncoder(ctx, vision, p.VisionSHA256)
 	}
@@ -183,8 +196,7 @@ func (p modelPair) resolve(ctx context.Context, dir, library string, offline boo
 	return text, vision, nil
 }
 
-func resolveBuiltinVision(ctx context.Context, dir string, asset embedassets.Asset, offline bool) (string, error) {
-	cache := filepath.Join(dir, nomicPair)
+func resolveBuiltinVision(ctx context.Context, cache string, asset embedassets.Asset, offline bool) (string, error) {
 	path := filepath.Join(cache, asset.Name)
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("LLAMA_ARG_OFFLINE"))) {
 	case "1", "true", "yes", "y", "on":
