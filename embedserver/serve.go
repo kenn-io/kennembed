@@ -39,7 +39,7 @@ type Options struct {
 	DataDir, Listen, Library, DefaultModel string
 	// AllowedHosts adds request host names for loopback proxies and requires APIKey.
 	AllowedHosts []string
-	// APIKey requires an explicit DataDir and a bearer token on every request.
+	// APIKey requires a non-default DataDir and a bearer token on every request.
 	APIKey string
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
@@ -83,26 +83,26 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}) >= 0 {
 		return errors.New("API key must not contain whitespace or control characters")
 	}
-	opts.AllowedHosts = slices.Clone(opts.AllowedHosts)
-	for i, host := range opts.AllowedHosts {
-		opts.AllowedHosts[i] = strings.TrimSpace(host)
-	}
 	admission, err := newAdmission(opts.Limits)
 	if err != nil {
 		return err
 	}
-	if opts.DataDir == "" {
-		if opts.APIKey != "" {
-			return errors.New("a server with an API key requires its own --data-dir because local apps discover the default server and send no key")
-		}
-		opts.DataDir, err = DefaultDir()
+	var defaultDir string
+	if opts.DataDir == "" || opts.APIKey != "" {
+		defaultDir, err = DefaultDir()
 		if err != nil {
 			return err
 		}
 	}
+	if opts.DataDir == "" {
+		opts.DataDir = defaultDir
+	}
 	opts.DataDir, err = filepath.Abs(opts.DataDir)
 	if err != nil {
 		return err
+	}
+	if opts.APIKey != "" && opts.DataDir == defaultDir {
+		return errors.New("a server with an API key requires a non-default --data-dir because local apps discover the default server and send no key")
 	}
 	ep, err := daemon.ParseEndpoint(opts.Listen, daemon.ParseEndpointOptions{DefaultTCPAddress: "127.0.0.1:0", TCPPolicy: daemon.RequireLoopback})
 	if err != nil {
@@ -285,7 +285,7 @@ func isAllowedLoopbackHost(host string, ep daemon.Endpoint, allowed []string) bo
 	} else {
 		h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
 	}
-	if strings.EqualFold(h, "localhost") || slices.ContainsFunc(allowed, func(name string) bool { return strings.EqualFold(h, name) }) {
+	if strings.EqualFold(h, "localhost") || slices.ContainsFunc(allowed, func(name string) bool { return strings.EqualFold(h, strings.TrimSpace(name)) }) {
 		return true
 	}
 	ip := net.ParseIP(h)

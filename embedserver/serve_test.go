@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/porttest"
 )
 
@@ -116,6 +117,7 @@ func TestServeDiscoveryAndCancellation(t *testing.T) {
 }
 
 func TestServeRejectsStartup(t *testing.T) {
+	hometest.Isolate(t)
 	called := false
 	load := func(context.Context, string, string) (engine, error) {
 		called = true
@@ -126,6 +128,10 @@ func TestServeRejectsStartup(t *testing.T) {
 	err = serve(t.Context(), Options{DataDir: t.TempDir(), AllowedHosts: []string{"studio.example.ts.net"}}, load, daemon.Endpoint.ListenContext)
 	require.ErrorContains(t, err, "API key")
 	err = serve(t.Context(), Options{APIKey: "test-key"}, load, daemon.Endpoint.ListenContext)
+	require.ErrorContains(t, err, "--data-dir")
+	dir, err := DefaultDir()
+	require.NoError(t, err)
+	err = serve(t.Context(), Options{DataDir: dir, APIKey: "test-key"}, load, daemon.Endpoint.ListenContext)
 	require.ErrorContains(t, err, "--data-dir")
 	for _, key := range []string{"key ", "key\nline", "key\x00value"} {
 		err = serve(t.Context(), Options{DataDir: t.TempDir(), APIKey: key}, load, daemon.Endpoint.ListenContext)

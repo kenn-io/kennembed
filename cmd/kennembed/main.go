@@ -110,7 +110,7 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			"Settings come from flags, then KENNEMBED_<KEY> environment variables, then the config file (default ~/.kenn/kennembed.toml) " +
 			"with top-level server and throughput settings and optional model_pairs tables.\n\n" +
 			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request. " +
-			"A server with an API key requires its own --data-dir because local apps find the default server and send no key.",
+			"A server with an API key requires a non-default --data-dir because local apps find the default server and send no key.",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 0 {
 				return usageError{errors.New("unexpected positional arguments")}

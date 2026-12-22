@@ -26,8 +26,8 @@ that only you can read. This won't replace an existing key:
 ```
 
 Start the server with your Studio's own name. With an API key, Kennembed
-won't start unless you specify a data directory. Choose a separate one so
-local apps don't find a server that requires a key they don't send.
+won't start in the default directory, even if you specify it explicitly.
+Local apps look there for a server and don't send a key.
 
 ```sh
 KENNEMBED_API_KEY_FILE=~/.config/kennembed/api.key kennembed \
@@ -41,9 +41,18 @@ command again after the Studio restarts.
 
 Set the key and these options on this command, not in your shell profile or
 `~/.kenn/kennembed.toml`. Apps on the Studio start their own server, which
-reads both. Models installed in the default directory, including face
-and image models, aren’t available in the shared directory. Install them
-there too. If both servers run, each loads its own copy of the model.
+reads both. If both servers run, each loads its own copy of the model.
+
+The shared directory doesn't include face or image models installed in
+the default directory. For face embeddings, copy the entire
+`~/.kenn/embeddings/auraface-v1` directory to
+`~/.kenn/embeddings-shared/auraface-v1` before starting the server.
+Kennembed verifies the files but doesn't download them. For image
+embeddings, download the built-in text and image pair before startup:
+
+```sh
+kennembed --data-dir ~/.kenn/embeddings-shared --resolve-model nomic-embed-multimodal-v1.5
+```
 
 In another terminal, point Tailscale Serve at the port:
 
