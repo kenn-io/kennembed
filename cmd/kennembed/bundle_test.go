@@ -77,7 +77,8 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 		t.Fatalf("unsupported platform %s", runtime.GOOS)
 	}
 	require.FileExists(t, filepath.Join(bundle, mtmd))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	const inferenceTimeout = 5 * time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), inferenceTimeout)
 	defer cancel()
 	args := []string{"--data-dir", dir}
 	// Name CI's staged nomic GGUF so the test needs no download.
@@ -106,6 +107,8 @@ func runNativeBundle(t *testing.T, bundle, executable, dir string) {
 	client, err := embedclient.New(embedclient.Options{
 		Model:      embedconfig.Model{Name: textModel, Dimensions: 768, Metric: embedconfig.MetricCosine, Normalization: embedconfig.NormalizationNone},
 		Deployment: embedconfig.Deployment{BaseURL: endpoint},
+		// Cold model loading can exceed the client's 30s default on macOS runners.
+		Transport: embedconfig.Transport{Timeout: inferenceTimeout},
 	})
 	require.NoError(t, err)
 
