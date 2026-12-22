@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -83,7 +85,7 @@ type chatEngine interface {
 	chat(context.Context, string, []byte, int) (completion, error)
 }
 
-func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
+func serveChat(w http.ResponseWriter, r *http.Request, e engine, log io.Writer) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeError(w, 405, "invalid_request", "POST required")
@@ -94,7 +96,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 		return
 	}
 	var req chatRequest
-	if err := json.Unmarshal(body, &req, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(body, &req, decodeOptions, json.RejectUnknownMembers(true)); err != nil {
 		writeError(w, 400, "invalid_request", err.Error())
 		return
 	}
@@ -138,6 +140,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 			return
 		}
 		if _, ok := errors.AsType[*modelLoadError](err); ok {
+			_, _ = fmt.Fprintf(log, "inference failed: %v\n", err)
 			writeError(w, 424, "model_unavailable", "model could not be loaded")
 			return
 		}
@@ -147,6 +150,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine) {
 		case errors.Is(err, errReaderInput):
 			writeError(w, 400, "invalid_request", err.Error())
 		default:
+			_, _ = fmt.Fprintf(log, "inference failed: %v\n", err)
 			writeError(w, 500, "internal_error", "reader inference failed")
 		}
 		return

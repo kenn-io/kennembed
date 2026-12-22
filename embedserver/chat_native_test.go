@@ -43,7 +43,7 @@ func TestNativeVision(t *testing.T) {
 		t.Helper()
 		start := time.Now()
 		w := httptest.NewRecorder()
-		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(imageMessage(t, prompt, data))), m)
+		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(imageMessage(t, prompt, data))), m, os.Stderr)
 		require.Equal(t, 200, w.Code, w.Body.String())
 		var reply chatResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))

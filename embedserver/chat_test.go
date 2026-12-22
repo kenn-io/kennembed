@@ -8,6 +8,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"io"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -24,7 +25,7 @@ const chatContentJSON = `[{"type":"text","text":"hello"},{"type":"image_url","im
 
 func chatPost(ctx context.Context, m *models, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	serveChat(w, httptest.NewRequestWithContext(ctx, "POST", chatPath, strings.NewReader(body)), m)
+	serveChat(w, httptest.NewRequestWithContext(ctx, "POST", chatPath, strings.NewReader(body)), m, io.Discard)
 	return w
 }
 
@@ -62,12 +63,40 @@ func chatRequestContext(t *testing.T, tokens int) (context.Context, func()) {
 	return context.WithValue(t.Context(), reservationKey{}, work), work.release
 }
 
+func TestChatDecode(t *testing.T) {
+	m := openTestModels(t)
+	defer func() { require.NoError(t, m.Close()) }()
+	shim := fakeReader(m)
+	shim.readerPrepare = func(_ uintptr, text string, _ *byte, _ uintptr) int32 {
+		require.Equal(t, "read �", text)
+		return 7
+	}
+	body := strings.Replace(chatBody, `"hello"`, `"ignored","text":"read \ud800"`, 1)
+	require.Equal(t, 200, chatPost(t.Context(), m, body).Code)
+}
+
+func TestChatFailureLog(t *testing.T) {
+	m := openTestModels(t)
+	defer func() { require.NoError(t, m.Close()) }()
+	check := func(status int, code, detail string) {
+		t.Helper()
+		var log bytes.Buffer
+		w := httptest.NewRecorder()
+		serveChat(w, httptest.NewRequestWithContext(t.Context(), "POST", chatPath, strings.NewReader(chatBody)), m, &log)
+		requireChatError(t, w, status, code)
+		require.NotContains(t, w.Body.String(), detail)
+		require.Equal(t, "inference failed: "+detail+"\n", log.String())
+	}
+	m.openReader = func(context.Context, engineEnv) (*reader, error) { return nil, errors.New("load failed") }
+	check(424, "model_unavailable", "load failed")
+	fakeReader(m).readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return 0 }
+	check(500, "internal_error", "reader tokenization failed")
+}
+
 func TestChat(t *testing.T) {
 	m := openTestModels(t)
 	m.setLimits(Limits{})
 	defer func() { require.NoError(t, m.Close()) }()
-	m.openReader = func(context.Context, engineEnv) (*reader, error) { return nil, errors.New("load failed") }
-	requireChatError(t, chatPost(t.Context(), m, chatBody), 424, "model_unavailable")
 	shim := fakeReader(m)
 	sign, err := os.ReadFile("testdata/sign.jpg")
 	require.NoError(t, err)

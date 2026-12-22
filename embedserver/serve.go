@@ -185,7 +185,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				}
 				embeddings.availableModels(w, r)
 			case chatPath:
-				serveChat(w, r, engine)
+				serveChat(w, r, engine, embeddings.log)
 			case "/v1/faces":
 				if r.Method != http.MethodPost {
 					w.Header().Set("Allow", "POST")
