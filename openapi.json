@@ -98,26 +98,6 @@
               }
             },
             "description": "Success"
-          },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
           }
         }
       }
@@ -366,26 +346,6 @@
               }
             },
             "description": "Success"
-          },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
           },
           "413": {
             "content": {
@@ -725,26 +685,6 @@
               }
             }
           },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
-          },
           "409": {
             "content": {
               "application/json": {
@@ -1055,26 +995,6 @@
               }
             }
           },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
-          },
           "413": {
             "content": {
               "text/plain": {
@@ -1230,26 +1150,6 @@
             },
             "description": "Success"
           },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
-          },
           "413": {
             "content": {
               "text/plain": {
@@ -1326,26 +1226,6 @@
               }
             },
             "description": "Success"
-          },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
           }
         }
       }
@@ -1430,26 +1310,6 @@
               }
             },
             "description": "Success"
-          },
-          "401": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token"
-          },
-          "403": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Forbidden host or origin"
           },
           "404": {
             "content": {

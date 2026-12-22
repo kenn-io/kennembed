@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
@@ -39,7 +38,7 @@ type Options struct {
 	DataDir, Listen, Library, DefaultModel string
 	// AllowedHosts adds request host names for loopback proxies and requires APIKey.
 	AllowedHosts []string
-	// APIKey requires a non-default DataDir and a bearer token on every request.
+	// APIKey requires a bearer token on every request.
 	APIKey string
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
@@ -78,31 +77,19 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if len(opts.AllowedHosts) > 0 && opts.APIKey == "" {
 		return errors.New("allowed hosts require an API key")
 	}
-	if strings.IndexFunc(opts.APIKey, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}) >= 0 {
-		return errors.New("API key must not contain whitespace or control characters")
-	}
 	admission, err := newAdmission(opts.Limits)
 	if err != nil {
 		return err
 	}
-	var defaultDir string
-	if opts.DataDir == "" || opts.APIKey != "" {
-		defaultDir, err = DefaultDir()
+	if opts.DataDir == "" {
+		opts.DataDir, err = DefaultDir()
 		if err != nil {
 			return err
 		}
 	}
-	if opts.DataDir == "" {
-		opts.DataDir = defaultDir
-	}
 	opts.DataDir, err = filepath.Abs(opts.DataDir)
 	if err != nil {
 		return err
-	}
-	if opts.APIKey != "" && opts.DataDir == defaultDir {
-		return errors.New("a server with an API key requires a non-default --data-dir because local apps discover the default server and send no key")
 	}
 	ep, err := daemon.ParseEndpoint(opts.Listen, daemon.ParseEndpointOptions{DefaultTCPAddress: "127.0.0.1:0", TCPPolicy: daemon.RequireLoopback})
 	if err != nil {
@@ -266,7 +253,7 @@ func allowLoopbackRequest(w http.ResponseWriter, r *http.Request, ep daemon.Endp
 	}
 	if opts.APIKey != "" {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(strings.TrimLeft(token, " ")), []byte(opts.APIKey)) != 1 {
+		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(token), []byte(opts.APIKey)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return false

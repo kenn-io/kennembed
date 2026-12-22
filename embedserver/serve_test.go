@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
-	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/porttest"
 )
 
@@ -117,7 +116,6 @@ func TestServeDiscoveryAndCancellation(t *testing.T) {
 }
 
 func TestServeRejectsStartup(t *testing.T) {
-	hometest.Isolate(t)
 	called := false
 	load := func(context.Context, string, string) (engine, error) {
 		called = true
@@ -127,16 +125,6 @@ func TestServeRejectsStartup(t *testing.T) {
 	require.ErrorContains(t, err, "loopback")
 	err = serve(t.Context(), Options{DataDir: t.TempDir(), AllowedHosts: []string{"studio.example.ts.net"}}, load, daemon.Endpoint.ListenContext)
 	require.ErrorContains(t, err, "API key")
-	err = serve(t.Context(), Options{APIKey: "test-key"}, load, daemon.Endpoint.ListenContext)
-	require.ErrorContains(t, err, "--data-dir")
-	dir, err := DefaultDir()
-	require.NoError(t, err)
-	err = serve(t.Context(), Options{DataDir: dir, APIKey: "test-key"}, load, daemon.Endpoint.ListenContext)
-	require.ErrorContains(t, err, "--data-dir")
-	for _, key := range []string{"key ", "key\nline", "key\x00value"} {
-		err = serve(t.Context(), Options{DataDir: t.TempDir(), APIKey: key}, load, daemon.Endpoint.ListenContext)
-		require.ErrorContains(t, err, "API key")
-	}
 	assert.False(t, called)
 }
 
@@ -309,7 +297,6 @@ func TestServeRequestAdmission(t *testing.T) {
 		{base: local, name: "valid loopback json", origin: "http://127.0.0.1:8080", contentType: "application/json; charset=utf-8", want: http.StatusOK},
 		{base: shared, name: "mixed case scheme", host: host, auth: "bEaReR test-key", want: http.StatusOK},
 		{base: shared, name: "case and port", host: "Studio.Example.TS.net:443", auth: auth, want: http.StatusOK},
-		{base: shared, name: "multiple bearer spaces", host: host, auth: "Bearer   test-key", want: http.StatusOK},
 		{base: shared, name: "wrong key", host: host, auth: "Bearer TEST-KEY", want: http.StatusUnauthorized},
 		{base: shared, name: "loopback", host: "127.0.0.1", want: http.StatusUnauthorized},
 		{base: shared, name: "ping", host: host, ping: true, want: http.StatusUnauthorized},

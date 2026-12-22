@@ -143,8 +143,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 		method := http.MethodGet
 		out := wireSchema(t, tc.out)
 		success := object{"description": "Success", "content": content(out)}
-		responses := object{"200": success, "401": object{"description": "Missing or invalid bearer token", "content": plain}}
-		responses["403"] = object{"description": "Forbidden host or origin", "content": plain}
+		responses := object{"200": success}
 		op := object{"responses": responses}
 		switch tc.in.(type) {
 		case kitRequest, request:

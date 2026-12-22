@@ -18,16 +18,15 @@ Studio.
 
 ## Set up the Studio
 
-Check that `kennembed --help` lists `--allowed-hosts`. Then make a key file
-that only you can read. This won't replace an existing key:
+Make a key file that only you can read. This won't replace an existing key:
 
 ```sh
 (set -C; umask 077; mkdir -p ~/.config/kennembed; openssl rand -hex 32 > ~/.config/kennembed/api.key)
 ```
 
-Start the server with your Studio's own name. With an API key, Kennembed
-won't start in the default directory, even if you specify it explicitly.
-Local apps look there for a server and don't send a key.
+Start the server with your Studio's own name.
+Give a server with an API key its own `--data-dir`: local apps find
+a server in the default directory and send no key.
 
 ```sh
 KENNEMBED_API_KEY_FILE=~/.config/kennembed/api.key kennembed \
@@ -42,17 +41,6 @@ command again after the Studio restarts.
 Set the key and these options on this command, not in your shell profile or
 `~/.kenn/kennembed.toml`. Apps on the Studio start their own server, which
 reads both. If both servers run, each loads its own copy of the model.
-
-The shared directory doesn't include face or image models installed in
-the default directory. For face embeddings, copy the entire
-`~/.kenn/embeddings/auraface-v1` directory to
-`~/.kenn/embeddings-shared/auraface-v1` before starting the server.
-Kennembed verifies the files but doesn't download them. For image
-embeddings, download the built-in text and image pair before startup:
-
-```sh
-kennembed --data-dir ~/.kenn/embeddings-shared --resolve-model nomic-embed-multimodal-v1.5
-```
 
 In another terminal, point Tailscale Serve at the port:
 
