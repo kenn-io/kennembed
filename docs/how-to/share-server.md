@@ -19,10 +19,10 @@ Studio.
 ## Set up the Studio
 
 Check that `kennembed --help` lists `--allowed-hosts`. Then make a key file
-that only you can read:
+that only you can read. This won't replace an existing key:
 
 ```sh
-(umask 077; mkdir -p ~/.config/kennembed; openssl rand -hex 32 > ~/.config/kennembed/api.key)
+(set -C; umask 077; mkdir -p ~/.config/kennembed; openssl rand -hex 32 > ~/.config/kennembed/api.key)
 ```
 
 Start the server with your Studio's own name:
@@ -61,7 +61,7 @@ curl -fsS https://studio.example.ts.net/v1/embeddings \
 ```
 
 A 401 means the key is missing or wrong. A 403 means the name isn't in
-`--allowed-hosts`.
+`--allowed-hosts`, or the request came from a web page on another site.
 
 ## Connect the apps
 

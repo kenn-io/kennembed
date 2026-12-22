@@ -84,7 +84,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	opts.AllowedHosts = slices.Clone(opts.AllowedHosts)
 	for i, host := range opts.AllowedHosts {
 		host = strings.TrimSpace(host)
-		if host == "" || strings.ContainsAny(host, "/:") || strings.IndexFunc(host, unicode.IsSpace) >= 0 {
+		if host == "" || strings.ContainsAny(host, "/:*") || strings.IndexFunc(host, unicode.IsSpace) >= 0 {
 			return fmt.Errorf("allowed hosts require a bare host name, got %q", host)
 		}
 		opts.AllowedHosts[i] = host
@@ -102,15 +102,6 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	opts.DataDir, err = filepath.Abs(opts.DataDir)
 	if err != nil {
 		return err
-	}
-	if opts.APIKey != "" {
-		defaultDir, err := DefaultDir()
-		if err != nil {
-			return err
-		}
-		if opts.DataDir == defaultDir {
-			return errors.New("an API key requires a separate --data-dir because local apps use the default directory without credentials")
-		}
 	}
 	ep, err := daemon.ParseEndpoint(opts.Listen, daemon.ParseEndpointOptions{DefaultTCPAddress: "127.0.0.1:0", TCPPolicy: daemon.RequireLoopback})
 	if err != nil {
