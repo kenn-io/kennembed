@@ -25,7 +25,7 @@ Make a key file that only you can read. This won't replace an existing key:
 ```
 
 Start the server with your Studio's own name.
-Give a server with an API key its own `--data-dir`: local apps find
+A server with an API key requires its own `--data-dir`: local apps find
 a server in the default directory and send no key.
 
 ```sh
