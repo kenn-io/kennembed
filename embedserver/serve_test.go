@@ -127,6 +127,10 @@ func TestServeRejectsStartup(t *testing.T) {
 	require.ErrorContains(t, err, "API key")
 	err = serve(t.Context(), Options{APIKey: "test-key"}, load, daemon.Endpoint.ListenContext)
 	require.ErrorContains(t, err, "--data-dir")
+	for _, key := range []string{" test-key", "test-key ", "test-key\n", "\t"} {
+		err = serve(t.Context(), Options{DataDir: t.TempDir(), APIKey: key}, load, daemon.Endpoint.ListenContext)
+		require.ErrorContains(t, err, "whitespace")
+	}
 	assert.False(t, called)
 }
 

@@ -74,6 +74,9 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if err := opts.Limits.Validate(); err != nil {
 		return err
 	}
+	if strings.TrimSpace(opts.APIKey) != opts.APIKey {
+		return errors.New("API key must not have leading or trailing whitespace")
+	}
 	if len(opts.AllowedHosts) > 0 && opts.APIKey == "" {
 		return errors.New("allowed hosts require an API key")
 	}
