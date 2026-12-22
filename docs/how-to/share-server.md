@@ -40,7 +40,9 @@ command again after the Studio restarts.
 Set the key and these options on this command, not in your shell profile or
 `~/.kenn/kennembed.toml`. Apps on the Studio start their own server, which
 reads both, and they send no key. The separate data directory keeps them from
-finding this one. If both servers run, each loads its own copy of the model.
+finding this one. Models installed in the default directory, including face
+and image models, aren’t available in the shared directory. Install them
+there too. If both servers run, each loads its own copy of the model.
 
 In another terminal, point Tailscale Serve at the port:
 
