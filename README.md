@@ -12,6 +12,9 @@ server users import `github.com/kenn-io/kennembed/embedserver`.
 See the [installation guide](https://github.com/kenn-io/kit/blob/main/docs/kennembed.md),
 [HTTP contract](openapi.json) and [model comparison](https://github.com/kenn-io/kit/blob/main/docs/embedding-models.md).
 
+To use one server from several computers, see
+[Share one server with other computers](docs/how-to/share-server.md).
+
 ## Build from source
 
 Use the Go version in go.mod, Python 3 and a C++ compiler. Stage the verified
