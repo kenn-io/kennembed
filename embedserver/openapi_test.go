@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/provenance"
 )
 
 var updateOpenAPI = flag.Bool("update-openapi", false, "rewrite the kennembed HTTP contract")
@@ -109,7 +111,8 @@ func TestKennembedOpenAPI(t *testing.T) {
 	engine := &faceEngine{fakeEngine: &fakeEngine{dims: 2}, runFace: func(context.Context, image.Image, embedclient.FaceBox) ([]float32, error) {
 		return []float32{1, 0}, nil
 	}}
-	_, record, done := startServe(t, ctx, t.TempDir(), engine, daemon.Endpoint.ListenContext)
+	build := provenance.Info{SchemaVersion: provenance.SchemaVersion, Version: "1.2.3"}
+	_, record, done := startServeWithOptions(t, ctx, Options{DataDir: t.TempDir(), Build: build}, engine, daemon.Endpoint.ListenContext)
 	defer func() {
 		cancel()
 		require.NoError(t, <-done)
@@ -191,6 +194,9 @@ func TestKennembedOpenAPI(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.StatusCode, tc.path)
 		require.NoError(t, err, tc.path)
 		validateWire(t, out, reply)
+		if tc.path == "/api/ping" {
+			assert.Equal(t, object{"schema_version": 1.0, "version": "1.2.3"}, reply.(object)["build"])
+		}
 	}
 	doc, err := json.MarshalIndent(object{
 		"openapi": "3.1.0", "info": object{"title": "kennembed", "version": embedlocal.Version}, "paths": paths,

@@ -122,7 +122,11 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			if versionJSON {
-				if err := writeVersion(cmd.OutOrStdout()); err != nil {
+				build, err := buildInfo()
+				if err == nil {
+					err = json.MarshalWrite(cmd.OutOrStdout(), build)
+				}
+				if err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "kennembed:", err)
 					return err
 				}
@@ -153,6 +157,9 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 				return usageError{err}
 			}
 			opts.APIKey = key.Value
+			if opts.Build, err = buildInfo(); err != nil {
+				return usageError{err}
+			}
 			// Serve prints its own errors.
 			return serve(ctx, opts)
 		},

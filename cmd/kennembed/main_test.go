@@ -74,7 +74,9 @@ func TestConfigFileRelativePathsFollowTheFile(t *testing.T) {
 		DataDir:      filepath.Join(kenn, "data"),
 		Library:      library,
 		DefaultModel: filepath.Join(kenn, "models", "custom.gguf"),
+		Build:        got.Build,
 	}, got)
+	assert.NotZero(t, got.Build, "the server reports its build")
 
 	// A file beside the config counts without a path-like name, from any
 	// working directory.
