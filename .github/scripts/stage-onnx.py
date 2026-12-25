@@ -93,17 +93,14 @@ def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_dige
 
 
 def build_llama_arm64(root: pathlib.Path, cache: pathlib.Path, llama_release: str, llama_src_digest: str) -> None:
-    """Cross-compile Linux arm64 llama.cpp libraries in ubuntu:22.04 and replace upstream copies."""
+    """Cross-compile Linux arm64 llama.cpp libraries in ubuntu:22.04 directly from verified source."""
     src_archive = fetch_llama_source(cache, llama_release, llama_src_digest)
     script = pathlib.Path(__file__).resolve().parent / 'build-llama-arm64.sh'
     built = pathlib.Path(tempfile.mkdtemp(prefix='llama-arm64-', dir=cache))
     try:
         subprocess.run(['bash', str(script), str(src_archive), str(built)], stdout=sys.stderr, check=True)
-        # Remove upstream CPU variants (including armv9.2) so every CPU library comes from this build.
-        for old_cpu in root.glob('libggml-cpu-*.so'):
-            old_cpu.unlink()
-        for lib in built.iterdir():
-            shutil.copy2(lib, root / lib.name)
+        for item in built.iterdir():
+            shutil.copy2(item, root / item.name)
     finally:
         shutil.rmtree(built, ignore_errors=True)
 
@@ -258,18 +255,20 @@ with zipfile.ZipFile(archive) as source:
 # the small C++ HF shim linked against libllama-common.
 # Bumping llama_release requires updating llamaRelease in
 # embedlocal/embedassets/packs.go in lockstep (the on-demand llama-cuda pack is
-# not staged here) and rechecking embedserver/llama.go's ABI layout (struct
-# sizes and field offsets against llama.h).
+# not staged here), updating the arm64 CUDA archive pin in
+# .github/workflows/kennembed.yml, and rechecking embedserver/llama.go's ABI
+# layout (struct sizes and field offsets against llama.h).
 llama_release = 'b13171'
 llama_src_digest = '87436fb8d5c089eb4949cb6cc5374108dfb30617b9f57cf4f886295cc4133499'
 llama = {
     ('linux', 'amd64'): ('ubuntu-vulkan-x64.tar.gz', '40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0'),
-    ('linux', 'arm64'): ('ubuntu-vulkan-arm64.tar.gz', 'ca976ee4314b0555021d4592864b46f0529731bb13defbcd88d3b035d03c139f'),
     ('darwin', 'arm64'): ('macos-arm64.tar.gz', '2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b'),
     ('windows', 'amd64'): ('win-vulkan-x64.zip', '71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd'),
     ('windows', 'arm64'): ('win-vulkan-arm64.zip', '4c2ad3b5f810514ab27c8ff7de22aa9d43df7abda6717867481056d79605c225'),
 }
-if (args.os, args.arch) in llama:
+if (args.os, args.arch) == ('linux', 'arm64'):
+    build_llama_arm64(root, cache, llama_release, llama_src_digest)
+elif (args.os, args.arch) in llama:
     flavor, expected = llama[(args.os, args.arch)]
     archive = cache / ('llama-' + llama_release + '-bin-' + flavor)
     download('https://github.com/ggml-org/llama.cpp/releases/download/' + llama_release + '/' + archive.name, archive)
@@ -335,6 +334,7 @@ if (args.os, args.arch) in llama:
                     staged.add(out_name)
         if not set(renames.values()) <= staged or (args.os == 'linux' and not any(name.startswith('libggml-cpu-') for name in staged)):
             raise RuntimeError('llama.cpp archive is missing libraries: ' + archive.name)
+if (args.os, args.arch) == ('linux', 'arm64') or (args.os, args.arch) in llama:
     if args.os == 'linux':
         # ggml needs GCC's OpenMP runtime, which minimal systems lack. conda-forge
         # builds it against glibc 2.17; zstd decompresses the .conda payload.
@@ -351,8 +351,6 @@ if (args.os, args.arch) in llama:
         with tarfile.open(fileobj=io.BytesIO(payload)) as source:
             (root / 'libgomp.so.1').write_bytes(source.extractfile('lib/libgomp.so.1.0.0').read())
         shutil.copy2(pathlib.Path('.github/licenses') / 'libgomp-LICENSE', root / 'libgomp-LICENSE')
-        if args.arch == 'arm64':
-            build_llama_arm64(root, cache, llama_release, llama_src_digest)
     build_hf_shim(args.os, args.arch, root, cache, llama_release, llama_src_digest)
 if args.os == 'linux':
     check_linux_symbol_versions(sorted(root.glob('*.so*')))

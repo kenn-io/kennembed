@@ -18,8 +18,6 @@ image="ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215
 docker run --rm --platform linux/amd64 \
     -v "${src_archive}:/src.tar.gz:ro" \
     -v "${output_dir}:/out" \
-    -e "OUT_UID=$(id -u)" \
-    -e "OUT_GID=$(id -g)" \
     "$image" \
     bash -euo pipefail -c '
 export DEBIAN_FRONTEND=noninteractive
@@ -36,7 +34,9 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg
 
 # Ubuntu 22.04 lacks glslc and current Vulkan/SPIR-V headers; install them from LunarG.
-curl -fsSL https://packages.lunarg.com/lunarg-signing-key-pub.asc | gpg --dearmor -o /usr/share/keyrings/lunarg.gpg
+curl -fsSL https://packages.lunarg.com/lunarg-signing-key-pub.asc -o /tmp/lunarg.asc
+echo "aa1c3c29673140e77f0d6a9aaeed5d9b5621e305ead51c59fae4458bbb4df92b  /tmp/lunarg.asc" | sha256sum -c -
+gpg --dearmor -o /usr/share/keyrings/lunarg.gpg /tmp/lunarg.asc
 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/lunarg.gpg] https://packages.lunarg.com/vulkan jammy main" \
     >/etc/apt/sources.list.d/lunarg-vulkan-jammy.list
 
@@ -93,5 +93,5 @@ fi
 for lib in "${cpu_libs[@]}"; do
     cp -L "$lib" "/out/$(basename "$lib")"
 done
-chown "${OUT_UID}:${OUT_GID}" /out/*.so /out/*.so.* 2>/dev/null || true
+cp /tmp/src/LICENSE /out/llama.cpp-LICENSE
 '
