@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -114,7 +115,12 @@ int split_count_from_path(const std::string & path) {
     static const std::regex re_split(R"(.*-[0-9]{5}-of-([0-9]{5})\.gguf$)", std::regex::icase);
     std::smatch m;
     if (std::regex_match(path, m, re_split)) {
-        return std::stoi(m[1].str());
+        const std::string digits = m[1].str();
+        int count = 1;
+        const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), count);
+        if (ec == std::errc() && ptr == digits.data() + digits.size()) {
+            return count;
+        }
     }
     return 1;
 }

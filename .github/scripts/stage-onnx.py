@@ -16,6 +16,39 @@ import zipfile
 # Retry HTTP refusals such as 403 as well as curl's default transient errors.
 curl = ['curl', '--silent', '--show-error', '--fail', '--location', '--retry', '2', '--retry-all-errors', '--retry-delay', '5', '--connect-timeout', '30', '--speed-limit', '1', '--speed-time', '60', '--remove-on-error']
 
+MAX_LINUX_SYMBOL_VERSIONS = {
+    'GLIBC': (2, 34),
+    'GLIBCXX': (3, 4, 30),
+}
+
+
+def check_linux_symbol_versions(libraries: list[pathlib.Path]) -> None:
+    """Fail if any Linux shared library requires a GLIBC or GLIBCXX version above the floor."""
+    env = dict(os.environ, LC_ALL='C')
+    violations = set()
+    for path in libraries:
+        output = subprocess.check_output(['readelf', '-W', '-V', str(path)], env=env, text=True)
+        in_needs = False
+        for line in output.splitlines():
+            if line.startswith('Version needs section'):
+                in_needs = True
+                continue
+            if in_needs and line and not line[0].isspace():
+                in_needs = False
+            if not in_needs:
+                continue
+            match = re.search(r'\bName:\s+(GLIBC|GLIBCXX)_([0-9]+(?:\.[0-9]+)*)\b', line)
+            if not match:
+                continue
+            prefix, raw_version = match.group(1), match.group(2)
+            version = tuple(int(part) for part in raw_version.split('.'))
+            max_version = MAX_LINUX_SYMBOL_VERSIONS[prefix]
+            if version > max_version:
+                max_str = '.'.join(str(part) for part in max_version)
+                violations.add(f'{path.name}: {prefix}_{raw_version} > {prefix}_{max_str}')
+    if violations:
+        raise RuntimeError('Linux symbol version floor exceeded:\n' + '\n'.join(sorted(violations)))
+
 
 def download(url: str, dest: pathlib.Path) -> None:
     """Download url atomically via a temp file in dest.parent before rename."""
@@ -315,6 +348,12 @@ if (args.os, args.arch) in llama:
             (root / 'libgomp.so.1').write_bytes(source.extractfile('lib/libgomp.so.1.0.0').read())
         shutil.copy2(pathlib.Path('.github/licenses') / 'libgomp-LICENSE', root / 'libgomp-LICENSE')
     build_hf_shim(args.os, args.arch, root, cache, llama_release, llama_src_digest)
+if args.os == 'linux':
+    if args.arch == 'amd64':
+        checked = [p for p in sorted(root.iterdir()) if p.is_file() and (p.name.endswith('.so') or '.so.' in p.name)]
+    else:
+        checked = [root / 'libkennembed-hf.so']
+    check_linux_symbol_versions(checked)
 if args.os == 'windows':
     # Use the licensed Visual Studio redistribution files, never System32 copies.
     vswhere = pathlib.Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
