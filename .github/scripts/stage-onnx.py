@@ -96,13 +96,7 @@ def build_llama_arm64(root: pathlib.Path, cache: pathlib.Path, llama_release: st
     """Cross-compile Linux arm64 llama.cpp libraries in ubuntu:22.04 directly from verified source."""
     src_archive = fetch_llama_source(cache, llama_release, llama_src_digest)
     script = pathlib.Path(__file__).resolve().parent / 'build-llama-arm64.sh'
-    built = pathlib.Path(tempfile.mkdtemp(prefix='llama-arm64-', dir=cache))
-    try:
-        subprocess.run(['bash', str(script), str(src_archive), str(built)], stdout=sys.stderr, check=True)
-        for item in built.iterdir():
-            shutil.copy2(item, root / item.name)
-    finally:
-        shutil.rmtree(built, ignore_errors=True)
+    subprocess.run(['bash', str(script), str(src_archive), str(root)], stdout=sys.stderr, check=True)
 
 
 def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: pathlib.Path, llama_release: str, llama_src_digest: str) -> None:

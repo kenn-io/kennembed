@@ -118,14 +118,8 @@ jobs:
       - name: Locate arm64 bundle archive
         shell: bash
         run: |
-          shopt -s nullglob
-          archives=("${RUNNER_TEMP}"/dist/kennembed_*_linux_arm64.tar.gz)
-          if [[ ${#archives[@]} -ne 1 ]]; then
-            echo "expected 1 linux arm64 archive, found ${#archives[@]}" >&2
-            exit 1
-          fi
           {
-            echo "KIT_EMBED_TEST_ARCHIVE=${archives[0]}"
+            echo "KIT_EMBED_TEST_ARCHIVE=${RUNNER_TEMP}/dist/kennembed_${RELEASE_TAG#v}_linux_arm64.tar.gz"
             echo "KIT_EMBED_TEST_DIR=${RUNNER_TEMP}/model"
           } >> "$GITHUB_ENV"
       - name: Cache verified model and photograph fixtures
@@ -204,23 +198,12 @@ jobs:
 
               cuda_out=$(LD_LIBRARY_PATH=/bundle ldd -r /cuda-pack/libggml-cuda.so 2>&1)
               printf "=== libggml-cuda.so ===\n%s\n" "$cuda_out"
-              fail=0
-              while IFS= read -r line; do
-                if [[ "$line" == *"not found"* ]]; then
-                  lib=$(awk "{print \$1}" <<<"$line")
-                  if [[ ! "$lib" =~ ^(libcudart|libcublas|libcublasLt|libcuda)\.so(\.|$) ]]; then
-                    echo "unexpected missing library for libggml-cuda.so: $line" >&2
-                    fail=1
-                  fi
-                elif [[ "$line" =~ undefined\ symbol:\ ([^[:space:],]+) ]]; then
-                  sym="${BASH_REMATCH[1]}"
-                  if [[ "$sym" == ggml_* || "$sym" == gguf_* ]]; then
-                    echo "unresolved ggml/gguf symbol in libggml-cuda.so: $line" >&2
-                    fail=1
-                  fi
-                fi
-              done <<<"$cuda_out"
-              exit "$fail"
+              # The CUDA runtime is absent here, so only its own libraries may be missing.
+              if grep -vE "^[[:space:]]*(libcudart|libcublas|libcublasLt|libcuda)\.so[^ ]* => not found" <<<"$cuda_out" |
+                grep -E "not found|undefined symbol: (ggml|gguf)_"; then
+                echo "libggml-cuda.so failed ldd -r check" >&2
+                exit 1
+              fi
             '
   manifest:
     needs: bundle
