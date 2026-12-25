@@ -337,10 +337,11 @@ if (args.os, args.arch) in llama:
         shutil.copy2(pathlib.Path('.github/licenses') / 'libgomp-LICENSE', root / 'libgomp-LICENSE')
     build_hf_shim(args.os, args.arch, root, cache, llama_release, llama_src_digest)
 if args.os == 'linux':
-    if args.arch == 'amd64':
-        checked = [p for p in sorted(root.iterdir()) if p.is_file() and (p.name.endswith('.so') or '.so.' in p.name)]
-    else:
-        checked = [root / 'libkennembed-hf.so']
+    # Upstream llama.cpp builds linux-arm64 on Ubuntu 24.04 (glibc 2.38); skip those
+    # until arm64 llama.cpp is rebuilt on Ubuntu 22.04, while still checking ORT,
+    # libgomp, and libkennembed-hf.so.
+    exempt = staged if args.arch == 'arm64' else set()
+    checked = [p for p in sorted(root.iterdir()) if p.is_file() and (p.name.endswith('.so') or '.so.' in p.name) and p.name not in exempt]
     check_linux_symbol_versions(checked)
 if args.os == 'windows':
     # Use the licensed Visual Studio redistribution files, never System32 copies.
