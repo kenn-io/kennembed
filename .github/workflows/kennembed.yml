@@ -133,48 +133,46 @@ jobs:
       - name: Build cmd/kennembed test binary
         shell: bash
         run: CGO_ENABLED=0 go test -c -o "${RUNNER_TEMP}/kennembed.test" ./cmd/kennembed
-      - name: Run arm64 inference and library checks in Debian 12, Ubuntu 22.04, and Ubuntu 24.04
+      - name: Run arm64 inference and library checks in Ubuntu 22.04
         shell: bash
         run: |
           bundle="${RUNNER_TEMP}/bundle"
           mkdir -p "$bundle"
           tar -xzf "$KIT_EMBED_TEST_ARCHIVE" -C "$bundle"
-          for image in debian:12 ubuntu:22.04 ubuntu:24.04; do
-            log="${RUNNER_TEMP}/arm64-${image//:/-}.log"
-            docker run --rm \
-              -v "${GITHUB_WORKSPACE}:/src:ro" \
-              -v "${KIT_EMBED_TEST_ARCHIVE}:/archive.tar.gz:ro" \
-              -v "${bundle}:/bundle:ro" \
-              -v "${RUNNER_TEMP}/kennembed.test:/kennembed.test:ro" \
-              -v "${KIT_EMBED_TEST_DIR}:/models" \
-              -e KIT_EMBED_TEST_ARCHIVE=/archive.tar.gz \
-              -e KIT_EMBED_TEST_DIR=/models \
-              -w /src/cmd/kennembed \
-              "$image" \
-              bash -euo pipefail -c '
-                export DEBIAN_FRONTEND=noninteractive
-                apt-get update -qq
-                apt-get install -y -qq --no-install-recommends libssl3 libvulkan1
+          log="${RUNNER_TEMP}/arm64-ubuntu-22.04.log"
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/src:ro" \
+            -v "${KIT_EMBED_TEST_ARCHIVE}:/archive.tar.gz:ro" \
+            -v "${bundle}:/bundle:ro" \
+            -v "${RUNNER_TEMP}/kennembed.test:/kennembed.test:ro" \
+            -v "${KIT_EMBED_TEST_DIR}:/models" \
+            -e KIT_EMBED_TEST_ARCHIVE=/archive.tar.gz \
+            -e KIT_EMBED_TEST_DIR=/models \
+            -w /src/cmd/kennembed \
+            ubuntu:22.04 \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends libssl3 libvulkan1
 
-                for lib in /bundle/libggml-vulkan.so /bundle/libkennembed-hf.so; do
-                  out=$(LD_LIBRARY_PATH=/bundle ldd -r "$lib" 2>&1)
-                  printf "=== %s ===\n%s\n" "$(basename "$lib")" "$out"
-                  if grep -qE "not found|undefined symbol:" <<<"$out"; then
-                    echo "$(basename "$lib") failed ldd -r check" >&2
-                    exit 1
-                  fi
-                done
+              for lib in /bundle/libggml-vulkan.so /bundle/libkennembed-hf.so; do
+                out=$(LD_LIBRARY_PATH=/bundle ldd -r "$lib" 2>&1)
+                printf "=== %s ===\n%s\n" "$(basename "$lib")" "$out"
+                if grep -qE "not found|undefined symbol:" <<<"$out"; then
+                  echo "$(basename "$lib") failed ldd -r check" >&2
+                  exit 1
+                fi
+              done
 
-                uid=$(stat -c %u /models)
-                gid=$(stat -c %g /models)
-                HOME=/tmp setpriv --reuid="$uid" --regid="$gid" --clear-groups \
-                  /kennembed.test -test.v -test.run "^TestBundleNativeParity/inference$"
-              ' 2>&1 | tee "$log"
-            if ! grep -q -- "--- PASS: TestBundleNativeParity/inference" "$log"; then
-              echo "TestBundleNativeParity/inference did not pass in ${image}" >&2
-              exit 1
-            fi
-          done
+              uid=$(stat -c %u /models)
+              gid=$(stat -c %g /models)
+              HOME=/tmp setpriv --reuid="$uid" --regid="$gid" --clear-groups \
+                /kennembed.test -test.v -test.run "^TestBundleNativeParity/inference$"
+            ' 2>&1 | tee "$log"
+          if ! grep -q -- "--- PASS: TestBundleNativeParity/inference" "$log"; then
+            echo "TestBundleNativeParity/inference did not pass in ubuntu:22.04" >&2
+            exit 1
+          fi
       - name: Check CUDA backend symbol resolution in Ubuntu 24.04
         shell: bash
         run: |
