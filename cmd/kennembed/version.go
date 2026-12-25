@@ -1,9 +1,7 @@
 package main
 
 import (
-	"encoding/json/v2"
 	"fmt"
-	"io"
 	"runtime/debug"
 	"time"
 
@@ -13,7 +11,7 @@ import (
 // The bundle workflow stamps these. Developer builds have no distribution.
 var bundleVersion, bundleDistribution string
 
-func writeVersion(w io.Writer) error {
+func buildInfo() (provenance.Info, error) {
 	info := provenance.Info{
 		SchemaVersion: provenance.SchemaVersion,
 		Version:       bundleVersion,
@@ -29,11 +27,11 @@ func writeVersion(w io.Writer) error {
 			case "vcs.time":
 				source, err := time.Parse(time.RFC3339, setting.Value)
 				if err != nil {
-					return fmt.Errorf("parse source time: %w", err)
+					return provenance.Info{}, fmt.Errorf("parse source time: %w", err)
 				}
 				info.SourceTime = source
 			}
 		}
 	}
-	return json.MarshalWrite(w, info)
+	return info, nil
 }

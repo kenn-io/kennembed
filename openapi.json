@@ -35,6 +35,30 @@
                     "pid": {
                       "type": "integer"
                     },
+                    "build": {
+                      "type": "object",
+                      "properties": {
+                        "schema_version": {
+                          "type": "integer"
+                        },
+                        "version": {
+                          "type": "string"
+                        },
+                        "commit": {
+                          "type": "string"
+                        },
+                        "build_time": {
+                          "type": "string"
+                        },
+                        "source_time": {
+                          "type": "string"
+                        },
+                        "distribution": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "pressure": {
                       "type": "object",
                       "properties": {

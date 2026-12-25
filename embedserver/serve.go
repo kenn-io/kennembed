@@ -19,11 +19,13 @@ import (
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
+	"go.kenn.io/kit/provenance"
 )
 
 type pingResponse struct {
 	daemon.PingInfo
-	Pressure pressure `json:"pressure"`
+	Build    provenance.Info `json:"build,omitzero"`
+	Pressure pressure        `json:"pressure"`
 }
 
 // Options configures the foreground server. DataDir defaults to DefaultDir only when APIKey is empty.
@@ -43,6 +45,9 @@ type Options struct {
 	// OnCPUText, if non-nil, runs once when a text model loads on the CPU
 	// rather than a GPU.
 	OnCPUText func()
+	// Build is reported by /api/ping, so apps can tell that the running server
+	// is older than the installed one.
+	Build provenance.Info
 }
 
 // DefaultDir returns the shared per-user embeddings data directory.
@@ -222,7 +227,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.MarshalWrite(w, pingResponse{PingInfo: ping, Pressure: admission.snapshot(engine)})
+				_ = json.MarshalWrite(w, pingResponse{PingInfo: ping, Build: opts.Build, Pressure: admission.snapshot(engine)})
 			case "/v1/models":
 				if r.Method != http.MethodGet {
 					w.Header().Set("Allow", "GET")
