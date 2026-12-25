@@ -9,6 +9,7 @@ import posixpath
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -47,17 +48,23 @@ def download(url: str, dest: pathlib.Path) -> None:
         raise
 
 
+def fetch_llama_source(cache: pathlib.Path, llama_release: str, expected_digest: str) -> pathlib.Path:
+    """Download and verify the llama.cpp source tarball for llama_release."""
+    src_archive = cache / ('llama-src-' + llama_release + '.tar.gz')
+    download('https://github.com/ggml-org/llama.cpp/archive/refs/tags/' + llama_release + '.tar.gz', src_archive)
+    if hashlib.sha256(src_archive.read_bytes()).hexdigest() != expected_digest:
+        src_archive.unlink(missing_ok=True)
+        raise RuntimeError('llama.cpp source SHA-256 mismatch: ' + src_archive.name)
+    return src_archive
+
+
 def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_digest: str) -> pathlib.Path:
     """Download the llama.cpp source tarball for llama_release and extract headers needed by hfshim."""
     hdr_root = cache / ('llama-headers-' + llama_release)
     marker = hdr_root / '.ready-mtmd'
     if marker.exists():
         return hdr_root
-    src_archive = cache / ('llama-src-' + llama_release + '.tar.gz')
-    download('https://github.com/ggml-org/llama.cpp/archive/refs/tags/' + llama_release + '.tar.gz', src_archive)
-    if hashlib.sha256(src_archive.read_bytes()).hexdigest() != expected_digest:
-        src_archive.unlink(missing_ok=True)
-        raise RuntimeError('llama.cpp source SHA-256 mismatch: ' + src_archive.name)
+    src_archive = fetch_llama_source(cache, llama_release, expected_digest)
     prefix = 'llama.cpp-' + llama_release + '/'
     wanted_dirs = (prefix + 'include/', prefix + 'ggml/include/', prefix + 'common/', prefix + 'tools/mtmd/')
     tmp_root = pathlib.Path(tempfile.mkdtemp(prefix='.llama-headers-', dir=cache))
@@ -83,6 +90,22 @@ def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_dige
         shutil.rmtree(tmp_root, ignore_errors=True)
         raise
     return hdr_root
+
+
+def build_llama_arm64(root: pathlib.Path, cache: pathlib.Path, llama_release: str, llama_src_digest: str) -> None:
+    """Cross-compile Linux arm64 llama.cpp libraries in ubuntu:22.04 and replace upstream copies."""
+    src_archive = fetch_llama_source(cache, llama_release, llama_src_digest)
+    script = pathlib.Path(__file__).resolve().parent / 'build-llama-arm64.sh'
+    built = pathlib.Path(tempfile.mkdtemp(prefix='llama-arm64-', dir=cache))
+    try:
+        subprocess.run(['bash', str(script), str(src_archive), str(built)], stdout=sys.stderr, check=True)
+        # Remove upstream CPU variants (including armv9.2) so every CPU library comes from this build.
+        for old_cpu in root.glob('libggml-cpu-*.so'):
+            old_cpu.unlink()
+        for lib in built.iterdir():
+            shutil.copy2(lib, root / lib.name)
+    finally:
+        shutil.rmtree(built, ignore_errors=True)
 
 
 def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: pathlib.Path, llama_release: str, llama_src_digest: str) -> None:
@@ -328,13 +351,11 @@ if (args.os, args.arch) in llama:
         with tarfile.open(fileobj=io.BytesIO(payload)) as source:
             (root / 'libgomp.so.1').write_bytes(source.extractfile('lib/libgomp.so.1.0.0').read())
         shutil.copy2(pathlib.Path('.github/licenses') / 'libgomp-LICENSE', root / 'libgomp-LICENSE')
+        if args.arch == 'arm64':
+            build_llama_arm64(root, cache, llama_release, llama_src_digest)
     build_hf_shim(args.os, args.arch, root, cache, llama_release, llama_src_digest)
 if args.os == 'linux':
-    # Upstream llama.cpp builds linux-arm64 on Ubuntu 24.04 (glibc 2.38); skip those
-    # until arm64 llama.cpp is rebuilt on Ubuntu 22.04, while still checking ORT,
-    # libgomp, and libkennembed-hf.so.
-    exempt = staged if args.arch == 'arm64' else set()
-    check_linux_symbol_versions([p for p in root.glob('*.so*') if p.name not in exempt])
+    check_linux_symbol_versions(sorted(root.glob('*.so*')))
 if args.os == 'windows':
     # Use the licensed Visual Studio redistribution files, never System32 copies.
     vswhere = pathlib.Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
