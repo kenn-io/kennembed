@@ -24,18 +24,11 @@ MAX_LINUX_SYMBOL_VERSIONS = {
 
 def check_linux_symbol_versions(libraries: list[pathlib.Path]) -> None:
     """Fail if any Linux shared library requires a GLIBC or GLIBCXX version above the floor."""
-    env = dict(os.environ, LC_ALL='C')
-    violations = set()
     for path in libraries:
-        output = subprocess.check_output(['readelf', '-W', '-V', str(path)], env=env, text=True)
-        for prefix, raw_version in re.findall(r'\bName:\s+(GLIBC|GLIBCXX)_([0-9]+(?:\.[0-9]+)*)\b', output):
-            version = tuple(int(part) for part in raw_version.split('.'))
-            max_version = MAX_LINUX_SYMBOL_VERSIONS[prefix]
-            if version > max_version:
-                max_str = '.'.join(str(part) for part in max_version)
-                violations.add(f'{path.name}: {prefix}_{raw_version} > {prefix}_{max_str}')
-    if violations:
-        raise RuntimeError('Linux symbol version floor exceeded:\n' + '\n'.join(sorted(violations)))
+        output = subprocess.check_output(['readelf', '-W', '-V', str(path)], text=True)
+        for prefix, version in re.findall(r'\bName:\s+(GLIBC|GLIBCXX)_([0-9]+(?:\.[0-9]+)*)\b', output):
+            if tuple(int(part) for part in version.split('.')) > MAX_LINUX_SYMBOL_VERSIONS[prefix]:
+                raise RuntimeError(f'Linux symbol version floor exceeded: {path.name} needs {prefix}_{version}')
 
 
 def download(url: str, dest: pathlib.Path) -> None:
@@ -341,8 +334,7 @@ if args.os == 'linux':
     # until arm64 llama.cpp is rebuilt on Ubuntu 22.04, while still checking ORT,
     # libgomp, and libkennembed-hf.so.
     exempt = staged if args.arch == 'arm64' else set()
-    checked = [p for p in sorted(root.iterdir()) if p.is_file() and (p.name.endswith('.so') or '.so.' in p.name) and p.name not in exempt]
-    check_linux_symbol_versions(checked)
+    check_linux_symbol_versions([p for p in root.glob('*.so*') if p.name not in exempt])
 if args.os == 'windows':
     # Use the licensed Visual Studio redistribution files, never System32 copies.
     vswhere = pathlib.Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
