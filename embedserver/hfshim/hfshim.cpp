@@ -117,10 +117,8 @@ int split_count_from_path(const std::string & path) {
     if (std::regex_match(path, m, re_split)) {
         const std::string digits = m[1].str();
         int count = 1;
-        const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), count);
-        if (ec == std::errc() && ptr == digits.data() + digits.size()) {
-            return count;
-        }
+        std::from_chars(digits.data(), digits.data() + digits.size(), count);
+        return count;
     }
     return 1;
 }

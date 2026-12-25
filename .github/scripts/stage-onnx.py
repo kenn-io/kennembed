@@ -28,19 +28,7 @@ def check_linux_symbol_versions(libraries: list[pathlib.Path]) -> None:
     violations = set()
     for path in libraries:
         output = subprocess.check_output(['readelf', '-W', '-V', str(path)], env=env, text=True)
-        in_needs = False
-        for line in output.splitlines():
-            if line.startswith('Version needs section'):
-                in_needs = True
-                continue
-            if in_needs and line and not line[0].isspace():
-                in_needs = False
-            if not in_needs:
-                continue
-            match = re.search(r'\bName:\s+(GLIBC|GLIBCXX)_([0-9]+(?:\.[0-9]+)*)\b', line)
-            if not match:
-                continue
-            prefix, raw_version = match.group(1), match.group(2)
+        for prefix, raw_version in re.findall(r'\bName:\s+(GLIBC|GLIBCXX)_([0-9]+(?:\.[0-9]+)*)\b', output):
             version = tuple(int(part) for part in raw_version.split('.'))
             max_version = MAX_LINUX_SYMBOL_VERSIONS[prefix]
             if version > max_version:
