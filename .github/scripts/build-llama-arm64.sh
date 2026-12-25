@@ -9,6 +9,10 @@ if [[ $# -ne 2 ]]; then
 fi
 
 src_archive=$(realpath "$1")
+if [[ ! -f "$src_archive" ]]; then
+    echo "llama.cpp source archive not found: $1" >&2
+    exit 1
+fi
 output_dir=$(realpath -m "$2")
 mkdir -p "$output_dir"
 
@@ -30,11 +34,18 @@ deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restric
 deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
 EOF
 
+cat >/etc/apt/apt.conf.d/80retries <<EOF
+Acquire::Retries "3";
+Acquire::http::Timeout "30";
+Acquire::https::Timeout "30";
+EOF
+
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg
 
 # Ubuntu 22.04 lacks glslc and current Vulkan/SPIR-V headers; install them from LunarG.
-curl -fsSL https://packages.lunarg.com/lunarg-signing-key-pub.asc -o /tmp/lunarg.asc
+curl -fsSL --retry 2 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 60 \
+    https://packages.lunarg.com/lunarg-signing-key-pub.asc -o /tmp/lunarg.asc
 echo "aa1c3c29673140e77f0d6a9aaeed5d9b5621e305ead51c59fae4458bbb4df92b  /tmp/lunarg.asc" | sha256sum -c -
 gpg --dearmor -o /usr/share/keyrings/lunarg.gpg /tmp/lunarg.asc
 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/lunarg.gpg] https://packages.lunarg.com/vulkan jammy main" \
