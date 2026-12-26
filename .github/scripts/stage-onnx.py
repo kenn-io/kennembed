@@ -16,6 +16,20 @@ import zipfile
 # Retry HTTP refusals such as 403 as well as curl's default transient errors.
 curl = ['curl', '--silent', '--show-error', '--fail', '--location', '--retry', '2', '--retry-all-errors', '--retry-delay', '5', '--connect-timeout', '30', '--speed-limit', '1', '--speed-time', '60', '--remove-on-error']
 
+MAX_LINUX_SYMBOL_VERSIONS = {
+    'GLIBC': (2, 34),
+    'GLIBCXX': (3, 4, 30),
+}
+
+
+def check_linux_symbol_versions(libraries: list[pathlib.Path]) -> None:
+    """Fail if any Linux shared library requires a GLIBC or GLIBCXX version above the floor."""
+    for path in libraries:
+        output = subprocess.check_output(['readelf', '-W', '-V', str(path)], text=True)
+        for prefix, version in re.findall(r'\bName:\s+(GLIBC|GLIBCXX)_([0-9]+(?:\.[0-9]+)*)\b', output):
+            if tuple(int(part) for part in version.split('.')) > MAX_LINUX_SYMBOL_VERSIONS[prefix]:
+                raise RuntimeError(f'Linux symbol version floor exceeded: {path.name} needs {prefix}_{version}')
+
 
 def download(url: str, dest: pathlib.Path) -> None:
     """Download url atomically via a temp file in dest.parent before rename."""
@@ -315,6 +329,12 @@ if (args.os, args.arch) in llama:
             (root / 'libgomp.so.1').write_bytes(source.extractfile('lib/libgomp.so.1.0.0').read())
         shutil.copy2(pathlib.Path('.github/licenses') / 'libgomp-LICENSE', root / 'libgomp-LICENSE')
     build_hf_shim(args.os, args.arch, root, cache, llama_release, llama_src_digest)
+if args.os == 'linux':
+    # Upstream llama.cpp builds linux-arm64 on Ubuntu 24.04 (glibc 2.38); skip those
+    # until arm64 llama.cpp is rebuilt on Ubuntu 22.04, while still checking ORT,
+    # libgomp, and libkennembed-hf.so.
+    exempt = staged if args.arch == 'arm64' else set()
+    check_linux_symbol_versions([p for p in root.glob('*.so*') if p.name not in exempt])
 if args.os == 'windows':
     # Use the licensed Visual Studio redistribution files, never System32 copies.
     vswhere = pathlib.Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
