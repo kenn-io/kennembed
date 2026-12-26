@@ -9,6 +9,7 @@ import posixpath
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -47,17 +48,23 @@ def download(url: str, dest: pathlib.Path) -> None:
         raise
 
 
+def fetch_llama_source(cache: pathlib.Path, llama_release: str, expected_digest: str) -> pathlib.Path:
+    """Download and verify the llama.cpp source tarball for llama_release."""
+    src_archive = cache / ('llama-src-' + llama_release + '.tar.gz')
+    download('https://github.com/ggml-org/llama.cpp/archive/refs/tags/' + llama_release + '.tar.gz', src_archive)
+    if hashlib.sha256(src_archive.read_bytes()).hexdigest() != expected_digest:
+        src_archive.unlink(missing_ok=True)
+        raise RuntimeError('llama.cpp source SHA-256 mismatch: ' + src_archive.name)
+    return src_archive
+
+
 def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_digest: str) -> pathlib.Path:
     """Download the llama.cpp source tarball for llama_release and extract headers needed by hfshim."""
     hdr_root = cache / ('llama-headers-' + llama_release)
     marker = hdr_root / '.ready-mtmd'
     if marker.exists():
         return hdr_root
-    src_archive = cache / ('llama-src-' + llama_release + '.tar.gz')
-    download('https://github.com/ggml-org/llama.cpp/archive/refs/tags/' + llama_release + '.tar.gz', src_archive)
-    if hashlib.sha256(src_archive.read_bytes()).hexdigest() != expected_digest:
-        src_archive.unlink(missing_ok=True)
-        raise RuntimeError('llama.cpp source SHA-256 mismatch: ' + src_archive.name)
+    src_archive = fetch_llama_source(cache, llama_release, expected_digest)
     prefix = 'llama.cpp-' + llama_release + '/'
     wanted_dirs = (prefix + 'include/', prefix + 'ggml/include/', prefix + 'common/', prefix + 'tools/mtmd/')
     tmp_root = pathlib.Path(tempfile.mkdtemp(prefix='.llama-headers-', dir=cache))
@@ -83,6 +90,13 @@ def extract_llama_headers(cache: pathlib.Path, llama_release: str, expected_dige
         shutil.rmtree(tmp_root, ignore_errors=True)
         raise
     return hdr_root
+
+
+def build_llama_arm64(root: pathlib.Path, cache: pathlib.Path, llama_release: str, llama_src_digest: str) -> None:
+    """Cross-compile Linux arm64 llama.cpp libraries in ubuntu:22.04 directly from verified source."""
+    src_archive = fetch_llama_source(cache, llama_release, llama_src_digest)
+    script = pathlib.Path(__file__).resolve().parent / 'build-llama-arm64.sh'
+    subprocess.run(['bash', str(script), str(src_archive), str(root)], stdout=sys.stderr, check=True)
 
 
 def build_hf_shim(target_os: str, target_arch: str, root: pathlib.Path, cache: pathlib.Path, llama_release: str, llama_src_digest: str) -> None:
@@ -235,18 +249,20 @@ with zipfile.ZipFile(archive) as source:
 # the small C++ HF shim linked against libllama-common.
 # Bumping llama_release requires updating llamaRelease in
 # embedlocal/embedassets/packs.go in lockstep (the on-demand llama-cuda pack is
-# not staged here) and rechecking embedserver/llama.go's ABI layout (struct
-# sizes and field offsets against llama.h).
+# not staged here), updating the arm64 CUDA archive pin in
+# .github/workflows/kennembed.yml, and rechecking embedserver/llama.go's ABI
+# layout (struct sizes and field offsets against llama.h).
 llama_release = 'b13171'
 llama_src_digest = '87436fb8d5c089eb4949cb6cc5374108dfb30617b9f57cf4f886295cc4133499'
 llama = {
     ('linux', 'amd64'): ('ubuntu-vulkan-x64.tar.gz', '40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0'),
-    ('linux', 'arm64'): ('ubuntu-vulkan-arm64.tar.gz', 'ca976ee4314b0555021d4592864b46f0529731bb13defbcd88d3b035d03c139f'),
     ('darwin', 'arm64'): ('macos-arm64.tar.gz', '2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b'),
     ('windows', 'amd64'): ('win-vulkan-x64.zip', '71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd'),
     ('windows', 'arm64'): ('win-vulkan-arm64.zip', '4c2ad3b5f810514ab27c8ff7de22aa9d43df7abda6717867481056d79605c225'),
 }
-if (args.os, args.arch) in llama:
+if (args.os, args.arch) == ('linux', 'arm64'):
+    build_llama_arm64(root, cache, llama_release, llama_src_digest)
+elif (args.os, args.arch) in llama:
     flavor, expected = llama[(args.os, args.arch)]
     archive = cache / ('llama-' + llama_release + '-bin-' + flavor)
     download('https://github.com/ggml-org/llama.cpp/releases/download/' + llama_release + '/' + archive.name, archive)
@@ -312,6 +328,7 @@ if (args.os, args.arch) in llama:
                     staged.add(out_name)
         if not set(renames.values()) <= staged or (args.os == 'linux' and not any(name.startswith('libggml-cpu-') for name in staged)):
             raise RuntimeError('llama.cpp archive is missing libraries: ' + archive.name)
+if (args.os, args.arch) == ('linux', 'arm64') or (args.os, args.arch) in llama:
     if args.os == 'linux':
         # ggml needs GCC's OpenMP runtime, which minimal systems lack. conda-forge
         # builds it against glibc 2.17; zstd decompresses the .conda payload.
@@ -330,11 +347,7 @@ if (args.os, args.arch) in llama:
         shutil.copy2(pathlib.Path('.github/licenses') / 'libgomp-LICENSE', root / 'libgomp-LICENSE')
     build_hf_shim(args.os, args.arch, root, cache, llama_release, llama_src_digest)
 if args.os == 'linux':
-    # Upstream llama.cpp builds linux-arm64 on Ubuntu 24.04 (glibc 2.38); skip those
-    # until arm64 llama.cpp is rebuilt on Ubuntu 22.04, while still checking ORT,
-    # libgomp, and libkennembed-hf.so.
-    exempt = staged if args.arch == 'arm64' else set()
-    check_linux_symbol_versions([p for p in root.glob('*.so*') if p.name not in exempt])
+    check_linux_symbol_versions(sorted(root.glob('*.so*')))
 if args.os == 'windows':
     # Use the licensed Visual Studio redistribution files, never System32 copies.
     vswhere = pathlib.Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'

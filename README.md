@@ -25,7 +25,7 @@ To use one server from several computers, see
 
 ## Build from source
 
-Use the Go version in go.mod, Python 3 and a C++ compiler. Stage the verified
+Use the Go version in go.mod, Python 3, a C++ compiler, and Docker (with amd64 emulation on arm64 hosts) when staging Linux arm64. Stage the verified
 runtime libraries and build the executable into the same directory.
 
 ```sh
