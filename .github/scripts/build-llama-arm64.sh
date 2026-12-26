@@ -76,6 +76,7 @@ cmake -S /tmp/src -B /tmp/build -G Ninja \
 cmake --build /tmp/build --target llama-common mtmd ggml -j "$(nproc)"
 
 cd /tmp/build/bin
+find /out -maxdepth 1 -name "libggml-cpu-armv9.2_*.so" -delete
 cp -L libmtmd.so.1 libllama.so.1 libllama-common.so.1 libggml.so.1 libggml-base.so.1 libggml-vulkan.so libggml-cpu-*.so /out/
 cp /tmp/src/LICENSE /out/llama.cpp-LICENSE
 '
