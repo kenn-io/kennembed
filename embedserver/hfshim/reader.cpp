@@ -33,6 +33,7 @@ kenn_reader * kenn_reader_open(llama_model * model, const char * projector, ggml
             return is_cancel_flag_set(static_cast<kenn_reader *>(data)->cancel);
         };
         params.abort_callback_data = r.get();
+        // Stopping the encoder still reports success. The abort callback must stop decoding incomplete image data.
         // mtmd asks where to split the graph, then whether to continue after
         // each split. Check between matrix products without splitting GPU work.
         mp.cb_eval = [](ggml_tensor * node, bool ask, void * data) {
