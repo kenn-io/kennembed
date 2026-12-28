@@ -140,7 +140,7 @@ func testCancelOCR(t *testing.T, m *models, r *reader, image []byte) {
 	spec, _ := readerFor(ocrModel)
 	_, err := m.chat(ctx, spec, "Text Recognition:", image, 1)
 	require.ErrorIs(t, err, context.Canceled)
-	require.Less(t, time.Since(started)-time.Second, 10*time.Second)
+	require.Less(t, time.Since(started)-time.Second, 2*time.Second)
 }
 
 func TestNativeOCR(t *testing.T) {
