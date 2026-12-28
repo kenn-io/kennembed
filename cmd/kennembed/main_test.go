@@ -232,6 +232,10 @@ func TestAllowedHostsAndAPIKey(t *testing.T) {
 	assert.Equal(t, []string{"file.example"}, got.AllowedHosts)
 	assert.Equal(t, "file-key", got.APIKey)
 
+	code, _, stderr = execute(t, append(args, "web"), capture(&got))
+	require.Equal(t, 2, code)
+	assert.Contains(t, stderr, "local server without an API key")
+
 	t.Setenv("KENNEMBED_API_KEY", "env-key")
 	code, _, _ = execute(t, args, capture(&got))
 	require.Equal(t, 2, code)

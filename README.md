@@ -29,6 +29,8 @@ Run `kennembed web` and open the loopback URL it prints. If Kennembed is already
 running in the same data directory, the command connects to it. Otherwise it
 runs in the foreground. A bare `kennembed` or `kennembed serve` still starts
 the server. Use the same `--data-dir` on all commands if you set one.
+The dashboard and comparison commands are local only. Servers configured
+with an API key expose inference and discovery, keeping local samples private.
 
 - **Published benchmarks** shows Kit’s December 2026 measurements for ten
   models across five datasets and four machines. nDCG@10 scores how early

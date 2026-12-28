@@ -228,10 +228,12 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					return
 				}
 				defer work.release()
-				traced, span := traceRequest(r)
-				defer span.End()
-				r = traced
-				defer dash.record(r.Context(), r.Header.Get("X-Kenn-App"), work, time.Now())
+				if r.URL.Path != chatPath {
+					traced, span := traceRequest(r)
+					defer span.End()
+					r = traced
+					defer dash.record(r.Context(), r.Header.Get("X-Kenn-App"), work, time.Now())
+				}
 				r = r.WithContext(context.WithValue(r.Context(), reservationKey{}, work))
 			}
 			if strings.HasPrefix(r.URL.Path, "/v1/models/") {
@@ -240,6 +242,11 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 			}
 			switch r.URL.Path {
 			case "/api/activity", "/api/models", "/api/benchmark":
+				// A shared inference key does not grant access to local data or model files.
+				if opts.APIKey != "" {
+					http.NotFound(w, r)
+					return
+				}
 				w.Header().Set("Cache-Control", "no-store")
 				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
 					http.Error(w, "same origin required", http.StatusForbidden)
@@ -299,7 +306,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				}
 				embeddings.ServeHTTP(w, r)
 			default:
-				if r.Method != http.MethodGet || (r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/assets/")) {
+				if opts.APIKey != "" || r.Method != http.MethodGet || (r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/assets/")) {
 					http.NotFound(w, r)
 					return
 				}

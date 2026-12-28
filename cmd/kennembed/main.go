@@ -169,6 +169,9 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 				return usageError{err}
 			}
 			if len(args) == 1 && args[0] != "serve" {
+				if opts.APIKey != "" {
+					return usageError{errors.New("dashboard commands require a local server without an API key")}
+				}
 				if err := clientCommand(cmd, opts, args[0], serve); err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "kennembed:", err)
 					return err

@@ -329,6 +329,7 @@ func TestServeRequestAdmission(t *testing.T) {
 		ping                                              bool
 		want                                              int
 	}{
+		{base: shared, name: "shared key cannot run local trials", path: "/api/benchmark", host: host, auth: auth, want: http.StatusNotFound},
 		{base: local, name: "dashboard cross-port", path: "/api/benchmark", origin: "http://localhost:1", contentType: "application/json", want: http.StatusForbidden},
 		{base: local, name: "trial content type", path: "/api/benchmark", contentType: "text/plain", want: http.StatusUnsupportedMediaType},
 		{base: local, name: "trial rejects embedding payload", path: "/api/benchmark", contentType: "application/json", want: http.StatusBadRequest},
