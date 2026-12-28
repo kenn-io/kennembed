@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kenn-io/kennembed/embedserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/embedserver"
 	"go.kenn.io/kit/embedlocal/embedgpu"
 	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/provenance"
@@ -231,6 +231,10 @@ func TestAllowedHostsAndAPIKey(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 	assert.Equal(t, []string{"file.example"}, got.AllowedHosts)
 	assert.Equal(t, "file-key", got.APIKey)
+
+	code, _, stderr = execute(t, append(args, "web"), capture(&got))
+	require.Equal(t, 2, code)
+	assert.Contains(t, stderr, "local server without an API key")
 
 	t.Setenv("KENNEMBED_API_KEY", "env-key")
 	code, _, _ = execute(t, args, capture(&got))

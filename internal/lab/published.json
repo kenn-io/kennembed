@@ -1,0 +1,361 @@
+{
+  "keyword": {
+    "sessions": 1.0,
+    "mail": 0.98,
+    "long": 0.888,
+    "languages": 0.729,
+    "scans": 0.709
+  },
+  "models": [
+    {
+      "title": "Nomic Text v1.5",
+      "name": "nomic-ai/nomic-embed-text-v1.5-GGUF:F16",
+      "offered": false,
+      "english": true,
+      "download": 274000000,
+      "dimensions": 768,
+      "minutes": [
+        1378,
+        246,
+        2.48,
+        17.82
+      ],
+      "memory": [
+        331,
+        580,
+        699,
+        420
+      ],
+      "quality": {
+        "sessions": 0.974,
+        "mail": 0.99,
+        "long": 0.934,
+        "languages": 0.726,
+        "scans": 0.664
+      },
+      "general": {
+        "lmeb": 0.52,
+        "rteb": null,
+        "mteb": 0.48
+      },
+      "queryPrefix": "search_query: ",
+      "documentPrefix": "search_document: ",
+      "tokens": 2048
+    },
+    {
+      "title": "Granite 30M",
+      "name": "bartowski/granite-embedding-30m-english-GGUF:F16",
+      "offered": true,
+      "english": true,
+      "download": 63000000,
+      "dimensions": 384,
+      "minutes": [
+        148,
+        21.27,
+        1.03,
+        3.8
+      ],
+      "memory": [
+        131,
+        170,
+        287,
+        230
+      ],
+      "quality": {
+        "sessions": 0.979,
+        "mail": 0.969,
+        "long": 0.928,
+        "languages": 0.703,
+        "scans": 0.649
+      },
+      "general": {
+        "lmeb": 0.489,
+        "rteb": null,
+        "mteb": 0.518
+      },
+      "queryPrefix": "",
+      "documentPrefix": "",
+      "tokens": 512
+    },
+    {
+      "title": "Arctic Embed XS",
+      "name": "yixuan-chia/snowflake-arctic-embed-xs-GGUF:F16",
+      "offered": false,
+      "english": true,
+      "download": 46000000,
+      "dimensions": 384,
+      "minutes": [
+        149,
+        20.38,
+        0.93,
+        3.02
+      ],
+      "memory": [
+        101,
+        158,
+        273,
+        197
+      ],
+      "quality": {
+        "sessions": 0.988,
+        "mail": 0.973,
+        "long": 0.929,
+        "languages": 0.647,
+        "scans": 0.695
+      },
+      "general": {
+        "lmeb": 0.504,
+        "rteb": null,
+        "mteb": 0.527
+      },
+      "queryPrefix": "Represent this sentence for searching relevant passages: ",
+      "documentPrefix": "",
+      "tokens": 512
+    },
+    {
+      "title": "EmbeddingGemma 300M",
+      "name": "ggml-org/embeddinggemma-300M-GGUF:Q8_0",
+      "offered": true,
+      "english": false,
+      "download": 334000000,
+      "dimensions": 768,
+      "minutes": [
+        650,
+        219,
+        2.87,
+        14.48
+      ],
+      "memory": [
+        467,
+        528,
+        679,
+        626
+      ],
+      "quality": {
+        "sessions": 0.975,
+        "mail": 0.985,
+        "long": 0.923,
+        "languages": 0.816,
+        "scans": 0.694
+      },
+      "general": {
+        "lmeb": 0.56,
+        "rteb": 0.609,
+        "mteb": 0.557
+      },
+      "queryPrefix": "task: search result | query: ",
+      "documentPrefix": "title: none | text: ",
+      "tokens": 2048
+    },
+    {
+      "title": "EmbeddingGemma 2",
+      "name": "ggml-org/embeddinggemma-2-GGUF:Q8_0",
+      "offered": false,
+      "english": false,
+      "download": 310000000,
+      "dimensions": 768,
+      "minutes": [
+        960,
+        237,
+        3.35,
+        21.75
+      ],
+      "memory": [
+        542,
+        858,
+        973,
+        678
+      ],
+      "quality": {
+        "sessions": 0.977,
+        "mail": 0.982,
+        "long": 0.936,
+        "languages": 0.808,
+        "scans": 0.718
+      },
+      "general": {
+        "lmeb": null,
+        "rteb": null,
+        "mteb": 0.513
+      },
+      "queryPrefix": "task: search result | query: ",
+      "documentPrefix": "title: none | text: ",
+      "tokens": 8192
+    },
+    {
+      "title": "Arctic Embed L v2",
+      "name": "hherb/snowflake-arctic-embed-l-v2.0-gguf:Q8_0",
+      "offered": false,
+      "english": false,
+      "download": 635000000,
+      "dimensions": 1024,
+      "minutes": [
+        2183,
+        252,
+        5.58,
+        41.95
+      ],
+      "memory": [
+        838,
+        804,
+        923,
+        979
+      ],
+      "quality": {
+        "sessions": 0.988,
+        "mail": 0.998,
+        "long": 0.941,
+        "languages": 0.809,
+        "scans": 0.695
+      },
+      "general": {
+        "lmeb": 0.569,
+        "rteb": null,
+        "mteb": 0.586
+      },
+      "queryPrefix": "query: ",
+      "documentPrefix": "",
+      "tokens": 8192
+    },
+    {
+      "title": "Qwen3 0.6B",
+      "name": "Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0",
+      "offered": false,
+      "english": false,
+      "download": 639000000,
+      "dimensions": 1024,
+      "minutes": [
+        2376,
+        430,
+        5.2,
+        53.72
+      ],
+      "memory": [
+        970,
+        1348,
+        1489,
+        1319
+      ],
+      "quality": {
+        "sessions": 0.961,
+        "mail": 0.968,
+        "long": 0.929,
+        "languages": 0.814,
+        "scans": 0.654
+      },
+      "general": {
+        "lmeb": 0.546,
+        "rteb": 0.61,
+        "mteb": 0.618
+      },
+      "queryPrefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "documentPrefix": "",
+      "tokens": 32768
+    },
+    {
+      "title": "Nemotron 1B",
+      "name": "W4D/Nemotron-3.5-Embed-1B-GGUF:Q4_K_M",
+      "offered": true,
+      "english": false,
+      "download": 749000000,
+      "dimensions": 2048,
+      "minutes": [
+        3607,
+        636,
+        7.03,
+        99
+      ],
+      "memory": [
+        1393,
+        1506,
+        1635,
+        1232
+      ],
+      "quality": {
+        "sessions": 0.983,
+        "mail": 0.986,
+        "long": 0.934,
+        "languages": 0.805,
+        "scans": 0.701
+      },
+      "general": {
+        "lmeb": null,
+        "rteb": 0.686,
+        "mteb": null
+      },
+      "queryPrefix": "query: ",
+      "documentPrefix": "passage: ",
+      "tokens": 32768
+    },
+    {
+      "title": "Qwen3 4B",
+      "name": "Qwen/Qwen3-Embedding-4B-GGUF:Q4_K_M",
+      "offered": false,
+      "english": false,
+      "download": 2500000000,
+      "dimensions": 2560,
+      "minutes": [
+        13191,
+        1895,
+        23.98,
+        418
+      ],
+      "memory": [
+        4503,
+        3680,
+        3815,
+        3220
+      ],
+      "quality": {
+        "sessions": 0.969,
+        "mail": 0.974,
+        "long": 0.94,
+        "languages": 0.809,
+        "scans": 0.687
+      },
+      "general": {
+        "lmeb": 0.533,
+        "rteb": 0.67,
+        "mteb": 0.685
+      },
+      "queryPrefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "documentPrefix": "",
+      "tokens": 32768
+    },
+    {
+      "title": "Nemotron 8B",
+      "name": "maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M",
+      "offered": true,
+      "english": false,
+      "download": 4900000000,
+      "dimensions": 4096,
+      "minutes": [
+        29069,
+        null,
+        42.92,
+        846
+      ],
+      "memory": [
+        8499,
+        null,
+        6415,
+        5284
+      ],
+      "quality": {
+        "sessions": 1.0,
+        "mail": 0.987,
+        "long": 0.954,
+        "languages": 0.814,
+        "scans": 0.722
+      },
+      "general": {
+        "lmeb": null,
+        "rteb": 0.746,
+        "mteb": null
+      },
+      "queryPrefix": "query: ",
+      "documentPrefix": "passage: ",
+      "tokens": 32768
+    }
+  ]
+}

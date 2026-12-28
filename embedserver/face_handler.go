@@ -62,6 +62,11 @@ func (h *handler) faces(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if work, ok := r.Context().Value(reservationKey{}).(*reservation); ok {
+		for _, item := range result.Data {
+			work.output(embedassets.FaceModel, [][]float32{item.Embedding})
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.MarshalWrite(w, result, json.FormatNilSliceAsNull(true)); err != nil {
 		_, _ = fmt.Fprintf(h.log, "encode faces: %v\n", err)
