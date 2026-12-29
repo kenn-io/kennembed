@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -9,12 +10,41 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kennembed/internal/embedtest"
 	"go.kenn.io/kennembed/internal/lab"
 )
+
+func TestAppReadsShareDiscoveryDeadline(t *testing.T) {
+	embedtest.AgentsView(t, http.NotFoundHandler())
+	original := apps["agentsview"]
+	t.Cleanup(func() { apps["agentsview"] = original })
+	testApp := original
+	check := func(ctx context.Context) {
+		t.Helper()
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		assert.LessOrEqual(t, time.Until(deadline), 30*time.Second)
+	}
+	testApp.current = func(ctx context.Context, _ conn) (Setup, error) {
+		check(ctx)
+		return Setup{}, nil
+	}
+	testApp.sample = func(ctx context.Context, _ conn, out *sample) error {
+		check(ctx)
+		out.add("one")
+		out.add("two")
+		return nil
+	}
+	apps["agentsview"] = testApp
+	_, err := Current(t.Context(), "agentsview")
+	require.NoError(t, err)
+	_, err = Sample(t.Context(), "agentsview")
+	require.NoError(t, err)
+}
 
 func TestSample(t *testing.T) {
 	embedtest.AgentsView(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

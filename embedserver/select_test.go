@@ -14,9 +14,25 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/embedlocal/embedgpu"
 )
+
+func TestChooserUsesFirstCUDADevice(t *testing.T) {
+	report := embedgpu.Report{GOOS: "linux", GOARCH: "amd64", NVIDIA: embedgpu.NVIDIA{
+		CUDADriver: 12080,
+		Devices: []embedgpu.Device{
+			{Index: 0, Name: "NVIDIA T600", CC: "7.5", MemoryBytes: 4 << 30},
+			{Index: 1, Name: "NVIDIA RTX A4000", CC: "8.6", MemoryBytes: 16 << 30},
+		},
+	}}
+	require.True(t, matchLlamaCUDA(report))
+	got := closestHardware(report.GOOS, report, 32<<30)
+	assert.Equal(t, embedlocal.HardwareT600, got.Hardware)
+	assert.Equal(t, uint64(4<<30), got.Memory)
+	assert.Equal(t, "NVIDIA T600", got.Device)
+}
 
 func TestSelectTextEngineOrder(t *testing.T) {
 	rtx5070 := embedgpu.Device{Index: 0, Name: "NVIDIA GeForce RTX 5070", CC: "12.0"}

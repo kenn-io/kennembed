@@ -74,12 +74,12 @@ func Names() []string { return []string{"agentsview", "msgvault", "docbank", "ka
 
 // Current reports what a running app searches with.
 func Current(ctx context.Context, name string) (Setup, error) {
-	return use(ctx, name, func(a app, c conn) (Setup, error) { return a.current(ctx, c) })
+	return use(ctx, name, func(ctx context.Context, a app, c conn) (Setup, error) { return a.current(ctx, c) })
 }
 
 // Sample returns recent text from a running app, newest first.
 func Sample(ctx context.Context, name string) ([]lab.Document, error) {
-	return use(ctx, name, func(a app, c conn) ([]lab.Document, error) {
+	return use(ctx, name, func(ctx context.Context, a app, c conn) ([]lab.Document, error) {
 		var out sample
 		if err := a.sample(ctx, c, &out); err != nil {
 			return nil, err
@@ -120,7 +120,7 @@ type conn struct {
 
 // use finds the running daemon and calls read. It never starts a daemon,
 // opens an archive or accepts an address from the browser.
-func use[T any](ctx context.Context, name string, read func(app, conn) (T, error)) (T, error) {
+func use[T any](ctx context.Context, name string, read func(context.Context, app, conn) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var none T
@@ -171,7 +171,7 @@ func use[T any](ctx context.Context, name string, read func(app, conn) (T, error
 				return none, err
 			}
 		}
-		return read(a, c)
+		return read(ctx, a, c)
 	}
 	return none, stopped
 }

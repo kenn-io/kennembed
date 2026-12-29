@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,14 +59,16 @@ func TestRankingCutoff(t *testing.T) {
 func TestRejectInvalidTrial(t *testing.T) {
 	for _, req := range []Request{
 		{Query: "unpaired"}, {Documents: []string{"a", "b"}, Query: "a", Relevant: []int{2}},
-		{Documents: []string{"a", ""}, Query: "a"}, {Documents: make([]string, 257), Query: "a"},
+		{Documents: []string{"a", ""}, Query: "a"},
 	} {
 		_, err := Run(t.Context(), req, nil)
 		require.Error(t, err)
 	}
+	_, err := Run(t.Context(), Request{Documents: slices.Repeat([]string{"a"}, 257), Query: "a"}, nil)
+	require.ErrorContains(t, err, "2–256 documents")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := Run(ctx, Request{}, nil)
+	_, err = Run(ctx, Request{}, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = Run(t.Context(), Request{}, func(context.Context, []string) ([][]float32, int, error) { return nil, 0, nil })
 	require.ErrorContains(t, err, "warm-up")

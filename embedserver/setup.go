@@ -1,6 +1,7 @@
 package embedserver
 
 import (
+	"cmp"
 	"context"
 	"runtime"
 	"sync"
@@ -19,7 +20,7 @@ type setupInfo struct {
 	// Hardware is the published benchmark machine closest to this one, and
 	// Device what this one is. Their speeds can differ a lot.
 	Hardware, Device string
-	// Memory is what a model has to fit in: the largest NVIDIA card, or RAM
+	// Memory is what a model has to fit in: the first NVIDIA card, or RAM
 	// when the processor or an integrated GPU runs it. Zero means unknown.
 	Memory uint64
 	// Ollama lists downloads that Kennembed can run without another copy.
@@ -48,7 +49,11 @@ func (d *dashboard) setup(ctx context.Context) setupInfo {
 		ram = v.Total
 	}
 	out := closestHardware(runtime.GOOS, gpu, ram)
-	out.Device = deviceName(ctx, gpu)
+	if out.Device == "" {
+		if info, err := cpu.InfoWithContext(ctx); err == nil && len(info) > 0 {
+			out.Device = info[0].ModelName
+		}
+	}
 	out.Ollama = ollamaModels()
 	out.Apps = make([]appSetup, len(apps.Names()))
 	var wg sync.WaitGroup
@@ -65,46 +70,23 @@ func (d *dashboard) setup(ctx context.Context) setupInfo {
 	return out
 }
 
-// deviceName names what runs the models. On a Mac the chip is both processor
-// and GPU.
-func deviceName(ctx context.Context, gpu embedgpu.Report) string {
-	var name string
-	var memory uint64
-	for _, d := range gpu.NVIDIA.Devices {
-		if d.MemoryBytes >= memory {
-			name, memory = d.Name, d.MemoryBytes
-		}
-	}
-	if name != "" {
-		return name
-	}
-	if len(gpu.Vendors) > 0 && runtime.GOOS != "darwin" {
-		return "local GPU"
-	}
-	if info, err := cpu.InfoWithContext(ctx); err == nil && len(info) > 0 {
-		return info[0].ModelName
-	}
-	return ""
-}
-
 func closestHardware(goos string, gpu embedgpu.Report, ram uint64) setupInfo {
 	if goos == "darwin" {
 		return setupInfo{Hardware: embedlocal.HardwareM4, Memory: ram}
 	}
-	if len(gpu.NVIDIA.Devices) > 0 {
-		var card uint64
-		for _, d := range gpu.NVIDIA.Devices {
-			card = max(card, d.MemoryBytes)
-		}
+	// ggml-cuda and SupportsLlamaCUDA select CUDA ordinal zero.
+	if cards := gpu.NVIDIA.Devices; len(cards) > 0 && cards[0].Index == 0 {
+		card := cards[0]
+		hardware := embedlocal.HardwareA4000
 		// The benchmark cards hold 4 GB and 16 GB.
-		if card > 0 && card <= 6<<30 {
-			return setupInfo{Hardware: embedlocal.HardwareT600, Memory: card}
+		if card.MemoryBytes > 0 && card.MemoryBytes <= 6<<30 {
+			hardware = embedlocal.HardwareT600
 		}
-		return setupInfo{Hardware: embedlocal.HardwareA4000, Memory: card}
+		return setupInfo{Hardware: hardware, Memory: card.MemoryBytes, Device: cmp.Or(card.Name, "local GPU")}
 	}
 	if len(gpu.Vendors) > 0 {
 		// The probe does not read other vendors' memory.
-		return setupInfo{Hardware: embedlocal.HardwareA4000}
+		return setupInfo{Hardware: embedlocal.HardwareA4000, Device: "local GPU"}
 	}
 	return setupInfo{Hardware: embedlocal.HardwareCPU, Memory: ram}
 }

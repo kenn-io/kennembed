@@ -110,6 +110,15 @@
           day: "numeric",
         })
       : `${b.start.toLocaleDateString("en-US", { weekday: "short" })} ${clock(b.start)}–${clock(b.end)}`;
+  function barLabel(b: Bucket) {
+    const value = amount(total(b));
+    if (metric === "gpu") return `${range(b)}, GPU time ${value}`;
+    return [
+      range(b),
+      `${value} ${metric}`,
+      ...series.map((key) => `${names[key]} ${amount(b.values[key] ?? 0)}`),
+    ].join(", ");
+  }
   let tip = $derived(hovered === undefined ? undefined : drawn[hovered]);
   let tipLeft = $derived(
     tip
@@ -219,7 +228,7 @@
             height={PLOT}
             role="img"
             tabindex={i === cursor ? 0 : -1}
-            aria-label={`${range(shown[i])}: ${amount(total(shown[i]))}`}
+            aria-label={barLabel(shown[i])}
             onmouseenter={() => (hovered = i)}
             onmouseleave={() => (hovered = undefined)}
             onfocus={() => (hovered = cursor = i)}

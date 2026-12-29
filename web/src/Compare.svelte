@@ -165,8 +165,9 @@
         " marked relevant"}
     >
       <p>
-        Mark the answers you expect to find to compute nDCG@10. Leave them
-        unmarked to just inspect the rankings.
+        The trial searches only the first 1,900 characters of each item. For
+        nDCG@10, mark items whose displayed excerpt answers your query. Leave
+        all items unmarked to inspect the rankings without a score.
       </p>
       <div class="sample">
         {#each docs as doc, i}
@@ -330,8 +331,10 @@
       </p>
     {/each}
     <p class="quiet">
-      Load includes a warm-up query. CPU and GPU time can overlap. Memory
-      readings cover the process or device, including other work.
+      Load includes a warm-up query. CPU and GPU time can overlap and include
+      other requests on this server. Pause other clients for a fair cost
+      comparison. RAM covers the server process and VRAM covers the whole
+      device.
     </p>
   </section>
 {/if}
