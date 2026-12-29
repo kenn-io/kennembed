@@ -31,7 +31,9 @@ func TestCompare(t *testing.T) {
 		}
 		return vs, len(texts), nil
 	}
-	r, err := Run(t.Context(), req, encode)
+	trial, err := Prepare(t.Context(), req)
+	require.NoError(t, err)
+	r, err := trial.Run(t.Context(), encode)
 	require.NoError(t, err)
 	assert.Greater(t, r.Chunks, len(req.Documents))
 	assert.Equal(t, r.Chunks, r.Tokens)
@@ -45,7 +47,9 @@ func TestCompare(t *testing.T) {
 	assert.Equal(t, 1., *c.Vector.NDCG)
 	assert.InDelta(t, 0.63093, *c.Hybrid.NDCG, 0.00001)
 	req.Relevant = nil
-	r, err = Run(t.Context(), req, encode)
+	trial, err = Prepare(t.Context(), req)
+	require.NoError(t, err)
+	r, err = trial.Run(t.Context(), encode)
 	require.NoError(t, err)
 	assert.Nil(t, r.Comparisons[0].Vector.NDCG)
 }
@@ -61,16 +65,18 @@ func TestRejectInvalidTrial(t *testing.T) {
 		{Query: "unpaired"}, {Documents: []string{"a", "b"}, Query: "a", Relevant: []int{2}},
 		{Documents: []string{"a", ""}, Query: "a"},
 	} {
-		_, err := Run(t.Context(), req, nil)
+		_, err := Prepare(t.Context(), req)
 		require.Error(t, err)
 	}
-	_, err := Run(t.Context(), Request{Documents: slices.Repeat([]string{"a"}, 257), Query: "a"}, nil)
+	_, err := Prepare(t.Context(), Request{Documents: slices.Repeat([]string{"a"}, 257), Query: "a"})
 	require.ErrorContains(t, err, "2–256 documents")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = Run(ctx, Request{}, nil)
+	_, err = Prepare(ctx, Request{})
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = Run(t.Context(), Request{}, func(context.Context, []string) ([][]float32, int, error) { return nil, 0, nil })
+	trial, err := Prepare(t.Context(), Request{})
+	require.NoError(t, err)
+	_, err = trial.Run(t.Context(), func(context.Context, []string) ([][]float32, int, error) { return nil, 0, nil })
 	require.ErrorContains(t, err, "warm-up")
 }
 

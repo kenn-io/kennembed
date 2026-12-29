@@ -17,7 +17,6 @@ import (
 )
 
 func (h *handler) faces(w http.ResponseWriter, r *http.Request) {
-	identifyModel(r.Context(), embedassets.FaceModel)
 	var req embedclient.FaceRequest
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
 	if err != nil {

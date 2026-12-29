@@ -121,13 +121,14 @@
 {/each}
 {#if activity}
   <p class="quiet">
-    Usage covers this Kennembed server. Requests sent directly to Ollama or
-    another server are invisible here.
+    Request counts cover this Kennembed server. GPU time measures only text
+    batches and excludes face processing. GPU memory includes all applications
+    on the device.
   </p>
   <div class="facts">
     <MetricCard
       level="default"
-      label="GPU time"
+      label="Text batch GPU time"
       value={work(sum((h) => h.GPUTimeMS))}
     />
     <MetricCard
@@ -144,7 +145,7 @@
     </MetricCard>
     <MetricCard
       level="default"
-      label="Peak GPU memory"
+      label="Peak GPU memory (all apps)"
       value={hours.some((h) => h.PeakVRAM) || activity.Now.VRAM != null
         ? size(Math.max(0, ...hours.map((h) => h.PeakVRAM)))
         : "Unavailable"}

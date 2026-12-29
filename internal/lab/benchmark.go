@@ -76,12 +76,21 @@ type Result struct {
 
 type Encode func(context.Context, []string) ([][]float32, int, error)
 
-func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
+// Trial holds the validated sample and its keyword results, ready to embed.
+type Trial struct {
+	model, queryPrefix string
+	docs, chunks       []string
+	owners             []int
+	comparisons        []Comparison
+}
+
+// Prepare checks the entire sample before the caller downloads any weights.
+func Prepare(ctx context.Context, req Request) (*Trial, error) {
 	docs := req.Documents
 	comparisons := []Comparison{{Question: req.Query, Relevant: req.Relevant}}
 	if len(docs) == 0 {
 		if req.Query != "" || len(req.Relevant) > 0 {
-			return Result{}, errors.New("provide documents for a custom query")
+			return nil, errors.New("provide documents for a custom query")
 		}
 		docs = make([]string, len(examples))
 		comparisons = make([]Comparison, len(examples))
@@ -90,18 +99,18 @@ func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
 			comparisons[i] = Comparison{Question: ex.question, Relevant: []int{i}}
 		}
 	} else if len(docs) < 2 || len(docs) > 256 || strings.TrimSpace(req.Query) == "" || len(req.Query) > 4096 {
-		return Result{}, errors.New("provide 2–256 documents and a query up to 4096 bytes")
+		return nil, errors.New("provide 2–256 documents and a query up to 4096 bytes")
 	}
 	if len(req.Relevant) > len(docs) {
-		return Result{}, errors.New("too many judgments")
+		return nil, errors.New("too many judgments")
 	}
 	for _, id := range req.Relevant {
 		if id < 0 || id >= len(docs) {
-			return Result{}, errors.New("relevant document is outside the sample")
+			return nil, errors.New("relevant document is outside the sample")
 		}
 	}
 	if len(req.QueryPrefix)+len(req.DocumentPrefix) > 1024 {
-		return Result{}, errors.New("prefixes must fit in 1024 bytes")
+		return nil, errors.New("prefixes must fit in 1024 bytes")
 	}
 	if info, ok := embedlocal.TextInfoFor(req.Model); ok && req.Model != "" {
 		req.QueryPrefix, req.DocumentPrefix = info.QueryPrefix, info.DocumentPrefix
@@ -111,22 +120,27 @@ func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
 	for i, text := range docs {
 		parts := vector.Split(text, vector.SplitOptions{MaxRunes: 1000, Overlap: 100})
 		if len(parts) == 0 {
-			return Result{}, fmt.Errorf("document %d is empty", i+1)
+			return nil, fmt.Errorf("document %d is empty", i+1)
 		}
 		for _, part := range parts {
 			chunks = append(chunks, req.DocumentPrefix+part.Text)
 			owners = append(owners, i)
 		}
 		if len(chunks) > 1024 {
-			return Result{}, errors.New("sample exceeds 1024 chunks, select fewer documents")
+			return nil, errors.New("sample exceeds 1024 chunks, select fewer documents")
 		}
 	}
 	if err := lexical(ctx, docs, comparisons); err != nil {
-		return Result{}, err
+		return nil, err
 	}
-	out := Result{Model: req.Model, Documents: docs, Comparisons: comparisons, Chunks: len(chunks)}
+	return &Trial{req.Model, req.QueryPrefix, docs, chunks, owners, comparisons}, nil
+}
+
+func (t *Trial) Run(ctx context.Context, encode Encode) (Result, error) {
+	comparisons := slices.Clone(t.comparisons)
+	out := Result{Model: t.model, Documents: t.docs, Comparisons: comparisons, Chunks: len(t.chunks)}
 	start := time.Now()
-	warm, _, err := encode(ctx, []string{req.QueryPrefix + comparisons[0].Question})
+	warm, _, err := encode(ctx, []string{t.queryPrefix + comparisons[0].Question})
 	if err != nil {
 		return Result{}, err
 	}
@@ -135,10 +149,10 @@ func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
 		return Result{}, errors.New("model returned no warm-up vector")
 	}
 	out.Dimensions = len(warm[0])
-	out.VectorBytes = int64(out.Dimensions) * 4 * int64(len(chunks))
-	vectors := make([][]float32, 0, len(chunks))
+	out.VectorBytes = int64(out.Dimensions) * 4 * int64(len(t.chunks))
+	vectors := make([][]float32, 0, len(t.chunks))
 	start = time.Now()
-	for batch := range slices.Chunk(chunks, embedlocal.BatchItems) {
+	for batch := range slices.Chunk(t.chunks, embedlocal.BatchItems) {
 		vs, n, err := encode(ctx, batch)
 		if err != nil {
 			return Result{}, err
@@ -151,11 +165,11 @@ func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
 	}
 	out.IndexMS = millis(start)
 	latencies := make([]float64, len(comparisons))
-	scores := make([]float64, len(docs))
+	scores := make([]float64, len(t.docs))
 	for i := range comparisons {
 		q := &comparisons[i]
 		start = time.Now()
-		vs, _, err := encode(ctx, []string{req.QueryPrefix + q.Question})
+		vs, _, err := encode(ctx, []string{t.queryPrefix + q.Question})
 		if err != nil {
 			return Result{}, err
 		}
@@ -163,7 +177,7 @@ func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
 			return Result{}, errors.New("model returned no query vector")
 		}
 		latencies[i] = millis(start)
-		order := make([]int, len(docs))
+		order := make([]int, len(t.docs))
 		for j := range order {
 			order[j] = j
 			scores[j] = math.Inf(-1)
@@ -176,7 +190,7 @@ func Run(ctx context.Context, req Request, encode Encode) (Result, error) {
 			for k, x := range v {
 				dot += float64(x) * float64(vs[0][k])
 			}
-			scores[owners[j]] = max(scores[owners[j]], dot)
+			scores[t.owners[j]] = max(scores[t.owners[j]], dot)
 		}
 		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(scores[b], scores[a]) })
 		fused, err := rrf.Fuse(60, []rrf.Leg[int]{{Name: "keyword", Weight: 1, Keys: q.Keyword.Hits}, {Name: "vector", Weight: 1, Keys: order}})

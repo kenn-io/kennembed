@@ -125,6 +125,22 @@ func TestLocalBackpressure(t *testing.T) {
 			if tc.limits.MaxPendingRequests > 0 {
 				assert.Equal(t, 16, ping.Pressure.PendingRequests)
 				call("/v1/faces", "{}", 429)
+				call("/agentsview/v1/embed", "invalid JSON", 429)
+				var activity lab.Activity
+				require.NoError(t, json.Unmarshal([]byte(call("/api/activity", "", 200)), &activity))
+				requests := map[string]int64{}
+				for _, hour := range activity.Hours {
+					for key, u := range hour.Clients {
+						requests[key] += u.Requests
+						assert.Equal(t, u.Requests, u.Failed)
+						assert.Zero(t, u.Inputs)
+					}
+				}
+				assert.Equal(t, map[string]int64{
+					"agentsview / Other model": 1,
+					"other / Other model":      2,
+					"other / Faces":            1,
+				}, requests)
 			}
 			finish()
 			for _, done := range bulk {

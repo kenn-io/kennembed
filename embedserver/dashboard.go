@@ -106,6 +106,11 @@ func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "choose a model", http.StatusBadRequest)
 		return
 	}
+	trial, err := lab.Prepare(ctx, req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	// Resolve once, then run the exact local file to prevent a cache miss from
 	// turning an offline trial into an unexpected download.
 	path, err := ResolveModel(ctx, d.library, req.Model, !req.Download)
@@ -114,17 +119,17 @@ func (d *dashboard) compare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finish := d.history.Measure(ctx)
-	result, err := lab.Run(ctx, req, func(ctx context.Context, texts []string) ([][]float32, int, error) {
+	result, err := trial.Run(ctx, func(ctx context.Context, texts []string) ([][]float32, int, error) {
 		ctx, span := otel.Tracer(lab.Scope).Start(ctx, "kennembed.encode")
 		defer span.End()
 		work, err := d.admission.begin()
+		work.model = req.Model
+		defer d.record(ctx, "benchmark", work, time.Now())
 		if err != nil {
 			d.admission.reject(err)
 			return nil, 0, err
 		}
 		defer work.release()
-		work.model = req.Model
-		defer d.record(ctx, "benchmark", work, time.Now())
 		ctx = context.WithValue(ctx, reservationKey{}, work)
 		if err := reserve(ctx, len(texts), 0); err != nil {
 			d.admission.reject(err)

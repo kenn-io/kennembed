@@ -246,18 +246,22 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 					return
 				}
 				work, err := admission.begin()
+				if r.URL.Path != chatPath {
+					traced, span := traceRequest(r)
+					defer span.End()
+					r = traced
+					// Only the face route identifies the model without reading the body.
+					if r.URL.Path == "/v1/faces" {
+						work.model = embedassets.FaceModel
+					}
+					defer dash.record(r.Context(), app, work, time.Now())
+				}
 				if err != nil {
 					admission.reject(err)
 					writeLimitError(w, r, err)
 					return
 				}
 				defer work.release()
-				if r.URL.Path != chatPath {
-					traced, span := traceRequest(r)
-					defer span.End()
-					r = traced
-					defer dash.record(r.Context(), app, work, time.Now())
-				}
 				r = r.WithContext(context.WithValue(r.Context(), reservationKey{}, work))
 			}
 			if strings.HasPrefix(r.URL.Path, "/v1/models/") {

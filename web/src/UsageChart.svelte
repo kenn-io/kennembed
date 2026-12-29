@@ -39,7 +39,10 @@
     other: "var(--text-muted)",
     gpu: blue,
   };
-  const names: Record<string, string> = { ...clientNames, gpu: "GPU time" };
+  const names: Record<string, string> = {
+    ...clientNames,
+    gpu: "Text batch GPU time",
+  };
 
   let shown = $derived(buckets(hours, days, metric, now));
   let first = $derived(+shown[0].start);
@@ -112,7 +115,7 @@
       : `${b.start.toLocaleDateString("en-US", { weekday: "short" })} ${clock(b.start)}–${clock(b.end)}`;
   function barLabel(b: Bucket) {
     const value = amount(total(b));
-    if (metric === "gpu") return `${range(b)}, GPU time ${value}`;
+    if (metric === "gpu") return `${range(b)}, ${names.gpu} ${value}`;
     return [
       range(b),
       `${value} ${metric}`,
@@ -155,7 +158,7 @@
       options={[
         { value: "texts", label: "Texts" },
         { value: "tokens", label: "Tokens" },
-        { value: "gpu", label: "GPU time" },
+        { value: "gpu", label: names.gpu },
       ]}
       onchange={(value) => (metric = value as Metric)}
     />
@@ -175,7 +178,9 @@
         height={BOTTOM + 18}
         bind:this={bars}
         role="group"
-        aria-label="Use over time"
+        aria-label={metric === "gpu"
+          ? "GPU time for text batches only"
+          : "Use over time"}
       >
         {#if past < shown.length}
           <rect

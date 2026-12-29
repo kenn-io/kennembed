@@ -80,17 +80,20 @@ type reservation struct {
 
 type reservationKey struct{}
 
+// begin returns usage for every attempt. Only admitted requests own a
+// reservation to release, and only a completed output clears the failure.
 func (a *requestAdmission) begin() (*reservation, error) {
+	work := &reservation{server: a, usage: lab.Usage{Failed: 1}}
 	charge, err := a.pending.Try(admission.Weights{"requests": 1})
 	if err != nil {
-		return nil, err
+		return work, err
 	}
 	if a.rate != nil && !a.rate.Allow() {
 		charge.Release()
-		return nil, errBusy
+		return work, errBusy
 	}
-	// Only a completed output clears the failure count.
-	return &reservation{server: a, charge: charge, usage: lab.Usage{Failed: 1}}, nil
+	work.charge = charge
+	return work, nil
 }
 
 func (r *reservation) release() {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -360,6 +361,19 @@ func TestServePrintsFailureBeforeOwnerRelease(t *testing.T) {
 		release()
 	}
 	require.ErrorIs(t, err, context.DeadlineExceeded, "failure must be published before ownership is released")
+}
+
+func TestTrialRejectsInvalidSampleBeforeModelLookup(t *testing.T) {
+	d := dashboard{}
+	req := lab.Request{Model: filepath.Join(t.TempDir(), "absent.gguf"), Download: true, Query: "q", Documents: []string{"first", ""}}
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/benchmark", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	d.compare(w, r)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "document 2 is empty")
 }
 
 func TestServeRequestAdmission(t *testing.T) {
