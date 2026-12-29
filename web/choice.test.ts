@@ -62,11 +62,34 @@ test("Short index times never read as zero", () => {
   ]);
 });
 
+test("24 hours includes all UTC records in a fractional-offset zone", () => {
+  const tz = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Kathmandu";
+    const now = new Date("2026-12-21T10:50:00Z");
+    const hours = Array.from(
+      { length: 24 },
+      (_, i) =>
+        ({
+          Start: Date.UTC(2026, 11, 20, 11 + i) / 1000,
+          GPUTimeMS: 1000,
+        }) as Hour,
+    );
+    const day = buckets(hours, 1, "gpu", now);
+    expect(day.map((b) => b.values.gpu)).toEqual(Array(24).fill(1));
+    expect(day.at(-1)!.start.toISOString()).toBe("2026-12-21T10:00:00.000Z");
+    expect(day.at(-1)!.start.getMinutes()).toBe(45);
+  } finally {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
+});
+
 test("Seven days show every hour and longer periods show days", () => {
-  const now = new Date(2026, 11, 21, 15, 30);
+  const now = new Date(2026, 11, 21, 15, 59);
   const hour = (day: number, at: number, Vectors: number) =>
     ({
-      Start: new Date(2026, 11, day, at).getTime() / 1000,
+      Start: Math.ceil(+new Date(2026, 11, day, at) / 3_600_000) * 3600,
       GPUTimeMS: 2000,
       Clients: {
         "agentsview / A": { Vectors, Tokens: 10 },

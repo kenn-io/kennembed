@@ -67,10 +67,11 @@ export function buckets(
     for (let i = 1 - days; i <= 0; i++)
       out.push({ start: day(i), end: day(i + 1), values: {} });
   else {
-    const last = new Date(now);
-    last.setMinutes(0, 0, 0);
-    const end = days === 1 ? last.getTime() + HOUR : day(1).getTime();
-    const start = days === 1 ? end - 24 * HOUR : day(1 - days).getTime();
+    // Stored records start on UTC hours, even when local midnight falls
+    // between two records. Include the first record in each local date range.
+    const end = days === 1 ? (Math.floor(+now / HOUR) + 1) * HOUR : +day(1);
+    const start =
+      days === 1 ? end - 24 * HOUR : Math.ceil(+day(1 - days) / HOUR) * HOUR;
     for (let at = start; at < end; at += HOUR)
       out.push({ start: new Date(at), end: new Date(at + HOUR), values: {} });
   }

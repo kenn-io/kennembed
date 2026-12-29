@@ -136,6 +136,9 @@ func TestServePersistsCanceledBatch(t *testing.T) {
 		close(entered)
 		// This native call outlives the HTTP request, until the model drains.
 		<-loaded.closedCh
+		// Send a known measurement through the installed callback. The fake
+		// inference itself can start and finish in the same Windows clock tick.
+		loaded.gpuTime(23 * time.Millisecond)
 		return [][]float32{{1, 0, 0, 0}}, nil
 	}
 	m := openTestModels(t)
@@ -166,7 +169,7 @@ func TestServePersistsCanceledBatch(t *testing.T) {
 		gpu += hour.GPUTimeMS
 		failures += hour.Clients["other / Qwen3 4B"].Failed
 	}
-	assert.Positive(t, gpu)
+	assert.GreaterOrEqual(t, gpu, 23.0)
 	assert.Equal(t, int64(1), failures)
 }
 

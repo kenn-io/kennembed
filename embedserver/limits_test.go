@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -137,8 +138,21 @@ func TestLocalBackpressure(t *testing.T) {
 				call("/v1/embeddings", strings.Replace(body, `]`, `,"passage"]`, 1), 413)
 				item := `{"role":"document","text":"passage"}`
 				batch := `{"model":"nomic-embed-text","inputs":[` + strings.Repeat(item+",", 64) + item + `]}`
-				assert.Contains(t, call("/v1/embed", batch, 413), "input_too_long")
+				assert.Contains(t, call("/agentsview/v1/embed", batch, 413), "input_too_long")
 				call("/v1/faces", `{"boxes":[`+strings.Repeat("{},", 64)+`{}]}`, 413)
+				var activity lab.Activity
+				require.NoError(t, json.Unmarshal([]byte(call("/api/activity", "", 200)), &activity))
+				failures := map[string]int64{}
+				for _, hour := range activity.Hours {
+					for key, usage := range hour.Clients {
+						failures[key] += usage.Failed
+					}
+				}
+				assert.Equal(t, map[string]int64{
+					"agentsview / Nomic Text v1.5": 1,
+					"other / Nomic Text v1.5":      3,
+					"other / Faces":                1,
+				}, failures)
 			}
 			if tc.name == "residency" {
 				call("/v1/embeddings", `{"model":"org/other","input":"q"}`, 200)

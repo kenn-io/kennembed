@@ -17,6 +17,7 @@ import (
 )
 
 func (h *handler) faces(w http.ResponseWriter, r *http.Request) {
+	identifyModel(r.Context(), embedassets.FaceModel)
 	var req embedclient.FaceRequest
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
 	if err != nil {
@@ -64,7 +65,7 @@ func (h *handler) faces(w http.ResponseWriter, r *http.Request) {
 	}
 	if work, ok := r.Context().Value(reservationKey{}).(*reservation); ok {
 		for _, item := range result.Data {
-			work.output(embedassets.FaceModel, [][]float32{item.Embedding})
+			work.output([][]float32{item.Embedding})
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
