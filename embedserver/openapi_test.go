@@ -191,7 +191,7 @@ func TestKennembedOpenAPI(t *testing.T) {
 			if tc.path == chatPath {
 				failure = content(wireSchema(t, kitError{}))
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
-				responses["415"] = object{"description": "Unsupported media type", "content": failure}
+				responses["415"] = object{"description": "Unsupported media type or unreadable image", "content": failure}
 			}
 			if _, ok := tc.in.(kitRequest); ok {
 				failure = content(wireSchema(t, kitError{}))

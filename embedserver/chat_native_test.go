@@ -174,6 +174,11 @@ func TestNativeOCR(t *testing.T) {
 		if data == nil {
 			data, err = os.ReadFile(tc.file)
 			require.NoError(t, err)
+			truncated := data[:len(data)/2]
+			_, _, err = image.DecodeConfig(bytes.NewReader(truncated))
+			require.NoError(t, err)
+			body := imageMessage(t, ocrModel, "Text Recognition:", tc.media, 1, truncated)
+			requireChatError(t, chatPost(t.Context(), m, body), 415, "unsupported_content")
 		}
 		prompt := "Text Recognition:"
 		if tc.media == "jpeg" {
