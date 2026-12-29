@@ -7,6 +7,7 @@
 #include <mutex>
 
 struct kenn_reader {
+    const int32_t * cancel = nullptr;
     bool image_first;
     llama_context_ptr ctx;
     mtmd::context_ptr vision;
@@ -27,6 +28,20 @@ kenn_reader * kenn_reader_open(llama_model * model, const char * projector, ggml
     auto mp = mtmd_context_params_default();
     // Qwen3-VL uses one token per 32x32 patch. Let mtmd resize before encoding.
     if (!r->image_first) mp.image_max_tokens = 192; // 512x384 at 4:3
+    if (!gpu) {
+        params.abort_callback = [](void * data) {
+            return is_cancel_flag_set(static_cast<kenn_reader *>(data)->cancel);
+        };
+        params.abort_callback_data = r.get();
+        // Stopping the encoder still reports success. The abort callback must stop decoding incomplete image data.
+        // mtmd asks where to split the graph, then whether to continue after
+        // each split. Check between matrix products without splitting GPU work.
+        mp.cb_eval = [](ggml_tensor * node, bool ask, void * data) {
+            if (ask) return node->op == GGML_OP_MUL_MAT;
+            return !is_cancel_flag_set(static_cast<kenn_reader *>(data)->cancel);
+        };
+        mp.cb_eval_user_data = r.get();
+    }
     mp.device = gpu;
     mp.use_gpu = gpu != nullptr;
     if (threads > 0) {
@@ -84,6 +99,12 @@ int kenn_reader_prepare(kenn_reader * r, const char * text, const unsigned char 
 
 // Return generated tokens. Reaching limit means length, otherwise stop.
 int kenn_reader_run(kenn_reader * r, int limit, const int32_t * cancel, char ** output) try {
+    // Go pins the flag only for this call. Both contexts outlive it.
+    struct reset_cancel {
+        kenn_reader * reader;
+        ~reset_cancel() { reader->cancel = nullptr; }
+    } reset{r};
+    r->cancel = cancel;
     auto chunks = std::move(r->chunks);
     auto ctx = r->ctx.get();
     auto sampler = r->sampler.get();
