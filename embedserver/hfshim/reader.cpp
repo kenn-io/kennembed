@@ -81,7 +81,7 @@ int kenn_reader_prepare(kenn_reader * r, const char * text, const unsigned char 
     // The template wraps our marker and any literal markers in the user text.
     const std::string marker = mtmd_default_marker();
     auto pos = r->image_first ? prompt.find(marker) : prompt.rfind(marker);
-    if (pos == std::string::npos) return -1;
+    if (pos == std::string::npos) return -3;
     auto end = pos + marker.size();
     mtmd_input_text before{prompt.data(), pos, false, true};
     mtmd_input_text after{prompt.data() + end, prompt.size() - end, false, true};

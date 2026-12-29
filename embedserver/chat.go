@@ -154,7 +154,7 @@ func serveChat(w http.ResponseWriter, r *http.Request, e engine, log io.Writer) 
 		case errors.Is(err, errContextLength):
 			writeError(w, 413, "context_length_exceeded", err.Error())
 		case errors.Is(err, errReaderInput):
-			writeError(w, 400, "invalid_request", err.Error())
+			writeError(w, 415, "unsupported_content", err.Error())
 		default:
 			_, _ = fmt.Fprintf(log, "inference failed: %v\n", err)
 			writeError(w, 500, "internal_error", "reader inference failed")

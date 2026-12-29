@@ -20,7 +20,7 @@ const (
 
 var (
 	errContextLength = errors.New("input exceeds the reader context")
-	errReaderInput   = errors.New("invalid image or prompt")
+	errReaderInput   = errors.New("could not read image")
 )
 
 type readerSpec struct {
