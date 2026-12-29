@@ -92,7 +92,7 @@ func TestChatFailureLog(t *testing.T) {
 	for _, name := range []string{visionModel, ocrModel} {
 		m.openReader = func(context.Context, engineEnv) (*reader, error) { return nil, errors.New("load failed") }
 		check(name, 424, "model_unavailable", "load failed")
-		fakeReader(m).readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return 0 }
+		fakeReader(m).readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return -3 }
 		check(name, 500, "internal_error", "reader tokenization failed")
 	}
 }
@@ -129,20 +129,8 @@ func TestChat(t *testing.T) {
 	shim.readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return -2 }
 	w = chatPost(t.Context(), m, body)
 	requireChatError(t, w, 413, "context_length_exceeded")
-}
-
-func TestChatUnreadableImage(t *testing.T) {
-	m := openTestModels(t)
-	defer func() { require.NoError(t, m.Close()) }()
-	var buf bytes.Buffer
-	require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 128, 128))))
-	// Keep the PNG signature and IHDR, but omit the pixel data.
-	body := imageMessage(t, ocrModel, "Text Recognition:", "png", 1, buf.Bytes()[:33])
-	shim := fakeReader(m)
 	shim.readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return -1 }
 	requireChatError(t, chatPost(t.Context(), m, body), 415, "unsupported_content")
-	shim.readerPrepare = func(uintptr, string, *byte, uintptr) int32 { return -3 }
-	requireChatError(t, chatPost(t.Context(), m, body), 500, "internal_error")
 }
 
 func TestChatReaderLimits(t *testing.T) {

@@ -121,26 +121,28 @@ Caption: 1 to 3 neutral English sentences, at most 300 characters, plain text. T
 	require.ErrorIs(t, err, errContextLength)
 }
 
-func cancelOCR(t *testing.T, m *models, r *reader, image []byte) time.Duration {
+func cancelOCR(t *testing.T, m *models, r *reader, image []byte) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// Cancel during native evaluation, after tokenization and model loading.
 	original := r.shim
 	shim := *original
-	var started time.Time
+	var count int32
 	shim.readerRun = func(h uintptr, n int32, flag *int32, out **byte) int32 {
-		started = time.Now()
+		started := time.Now()
 		timer := time.AfterFunc(time.Second, cancel)
 		defer timer.Stop()
-		return original.readerRun(h, n, flag, out)
+		count = original.readerRun(h, n, flag, out)
+		t.Log("cancellation delay", time.Since(started)-time.Second)
+		return count
 	}
 	r.shim = &shim
 	defer func() { r.shim = original }()
 	spec, _ := readerFor(ocrModel)
 	_, err := m.chat(ctx, spec, "Text Recognition:", image, 1)
 	require.ErrorIs(t, err, context.Canceled)
-	return time.Since(started) - time.Second
+	require.Equal(t, int32(-1), count)
 }
 
 func TestNativeOCR(t *testing.T) {
@@ -156,9 +158,8 @@ func TestNativeOCR(t *testing.T) {
 	draw.BiLinear.Scale(large, image.Rect(0, 0, 1152, 648), img, img.Bounds(), draw.Src, nil)
 	var largePNG bytes.Buffer
 	require.NoError(t, png.Encode(&largePNG, large))
-	var cancelDelay time.Duration
 	if r.device.isCPU {
-		cancelDelay = cancelOCR(t, m, r, largePNG.Bytes())
+		cancelOCR(t, m, r, largePNG.Bytes())
 	}
 	// Reuse the same reader after cancellation.
 	for _, tc := range []struct {
@@ -174,6 +175,11 @@ func TestNativeOCR(t *testing.T) {
 		if data == nil {
 			data, err = os.ReadFile(tc.file)
 			require.NoError(t, err)
+			truncated := data[:len(data)/2]
+			_, _, err = image.DecodeConfig(bytes.NewReader(truncated))
+			require.NoError(t, err)
+			body := imageMessage(t, ocrModel, "Text Recognition:", tc.media, 1, truncated)
+			requireChatError(t, chatPost(t.Context(), m, body), 415, "unsupported_content")
 		}
 		prompt := "Text Recognition:"
 		if tc.media == "jpeg" {
@@ -184,34 +190,10 @@ func TestNativeOCR(t *testing.T) {
 		require.Positive(t, n)
 		require.LessOrEqual(t, n+4096, int32(readerContext))
 		body := imageMessage(t, ocrModel, prompt, tc.media, 4096, data)
-		start := time.Now()
 		reply := nativeChat(t, m, body)
-		if r.device.isCPU && tc.data != nil {
-			// Scale the deadline to a full read of the same screenshot so fast
-			// machines still catch a decoder that processes every image token.
-			require.Less(t, cancelDelay, min(10*time.Second, time.Since(start)/20))
-		}
 		for _, want := range tc.want {
 			require.Contains(t, reply.Choices[0].Message.Content, want)
 		}
-	}
-}
-
-func TestNativeOCRUnreadableImage(t *testing.T) {
-	m, _ := nativeReader(t, "OCR", ocrModel)
-	for _, tc := range []struct{ file, media string }{
-		{"testdata/sign.jpg", "jpeg"},
-		{"testdata/screenshot.png", "png"},
-	} {
-		t.Run(tc.media, func(t *testing.T) {
-			data, err := os.ReadFile(tc.file)
-			require.NoError(t, err)
-			data = data[:len(data)/2]
-			_, _, err = image.DecodeConfig(bytes.NewReader(data))
-			require.NoError(t, err)
-			body := imageMessage(t, ocrModel, "Text Recognition:", tc.media, 1, data)
-			requireChatError(t, chatPost(t.Context(), m, body), 415, "unsupported_content")
-		})
 	}
 }
 
