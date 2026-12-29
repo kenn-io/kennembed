@@ -22,10 +22,15 @@ func TestCompare(t *testing.T) {
 	encode := func(ctx context.Context, texts []string) ([][]float32, int, error) {
 		var vs [][]float32
 		for _, text := range texts {
-			if text == "search_query: puppy" || strings.Contains(text, "hound") {
+			if text == "search_query: puppy" {
+				vs = append(vs, []float32{1, 0})
+				continue
+			}
+			chunk, ok := strings.CutPrefix(text, "search_document: ")
+			require.True(t, ok, "missing document prefix on chunk %q", text)
+			if strings.Contains(chunk, "hound") {
 				vs = append(vs, []float32{1, 0})
 			} else {
-				assert.True(t, strings.HasPrefix(text, "search_document: "))
 				vs = append(vs, []float32{0, 1})
 			}
 		}
