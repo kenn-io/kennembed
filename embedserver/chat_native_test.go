@@ -261,5 +261,12 @@ func TestNativeTinyOCR(t *testing.T) {
 		}
 		require.Equal(t, "Quarterly invoice 48213", read(transparent))
 	}
+	// At a quarter of the original height, the 14-pixel letters disappear.
+	tall := image.NewRGBA(image.Rect(0, 0, 1200, 8000))
+	draw.Draw(tall, tall.Bounds(), image.White, image.Point{}, draw.Src)
+	for _, y := range []int{50, 4000, 7900} {
+		draw.BiLinear.Scale(tall, image.Rect(20, y, 290, y+25), line, line.Bounds(), draw.Src, nil)
+	}
+	require.Equal(t, 3, strings.Count(read(tall), "Quarterly invoice 48213"))
 	require.Empty(t, read(image.NewGray(image.Rect(0, 0, 320, 240))))
 }

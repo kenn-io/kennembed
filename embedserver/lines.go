@@ -45,7 +45,8 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 		src = flat
 	}
 	width, height := float64(src.Bounds().Dx()), float64(src.Bounds().Dy())
-	scale := min(2000/max(width, height), max(1, 736/min(width, height)))
+	// Limit detector area so long scroll captures retain legible text.
+	scale := min(2000/math.Sqrt(width*height), max(1, 736/min(width, height)))
 	side := func(n float64) int { return 32 * max(1, int(math.Round(n*scale/32))) }
 	w, h := side(width), side(height)
 	page := image.NewRGBA(image.Rect(0, 0, w, h))
