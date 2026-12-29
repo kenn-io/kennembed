@@ -279,7 +279,8 @@
           <strong>
             {current.Title || current.Model}
           </strong>{#if current.Provider}
-            through {where[current.Provider]}{/if}{#if current.Indexed}
+            through {where[current.Provider]}{/if}{#if current.Dimensions}
+            · {current.Dimensions} dimensions{/if}{#if current.Indexed}
             · {current.Indexed.toLocaleString("en-US")}
             {work.items} indexed{/if}.
         </span>
@@ -440,7 +441,7 @@
                 {model.title}
               </a>
               {#if model === now}<Chip size="xs" uppercase={false} tone="info">
-                  In use
+                  Current family
                 </Chip>{/if}
             </span>
           </td>
@@ -528,7 +529,7 @@
     model={opened}
     {need}
     minutes={time(opened)}
-    current={opened === now ? current : undefined}
+    {current}
     copy={local(opened)}
     onclose={() => (opened = undefined)}
   />

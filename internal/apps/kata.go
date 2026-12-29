@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"go.kenn.io/kennembed/internal/lab"
 )
 
 var kata = app{
@@ -48,7 +46,7 @@ var kata = app{
 		out.Indexed = health.Embeddings.Embedded
 		return out, nil
 	},
-	sample: func(ctx context.Context, c conn) ([]lab.Document, error) {
+	sample: func(ctx context.Context, c conn, out *sample) error {
 		var list struct {
 			Issues []struct {
 				Title string `json:"title"`
@@ -56,12 +54,13 @@ var kata = app{
 			} `json:"issues"`
 		}
 		if err := c.get(ctx, fmt.Sprintf("/issues?limit=%d", maxItems), &list); err != nil {
-			return nil, err
+			return err
 		}
-		var docs []lab.Document
 		for _, issue := range list.Issues {
-			docs = append(docs, lab.Document{Title: issue.Title, Text: issue.Title + "\n\n" + issue.Body})
+			if out.add(issue.Title+"\n\n"+issue.Body, issue.Title) {
+				return nil
+			}
 		}
-		return docs, nil
+		return nil
 	},
 }

@@ -3,8 +3,6 @@ package apps
 import (
 	"context"
 	"fmt"
-
-	"go.kenn.io/kennembed/internal/lab"
 )
 
 // Reading a document's text takes one request each.
@@ -60,12 +58,12 @@ var docbank = app{
 		}
 		return Setup{}, nil
 	},
-	sample: func(ctx context.Context, c conn) ([]lab.Document, error) {
+	sample: func(ctx context.Context, c conn, out *sample) error {
 		var vault struct {
 			ID string `json:"vault_id"`
 		}
 		if err := c.get(ctx, "/vault", &vault); err != nil {
-			return nil, err
+			return err
 		}
 		var list struct {
 			Items []struct {
@@ -78,9 +76,8 @@ var docbank = app{
 			} `json:"items"`
 		}
 		if err := c.get(ctx, fmt.Sprintf("/documents?sort=modified_at&direction=desc&page_size=%d", sampleDocuments), &list); err != nil {
-			return nil, err
+			return err
 		}
-		var docs []lab.Document
 		for _, item := range list.Items {
 			// Documents without extracted text cannot be searched by meaning.
 			if len(item.Renditions) == 0 {
@@ -93,10 +90,12 @@ var docbank = app{
 				"vault_id": vault.ID, "node_id": item.NodeID, "content_version_id": item.Version,
 				"attachment_id": item.Renditions[0].AttachmentID, "max_chars": maxText,
 			}, &window); err != nil {
-				return nil, err
+				return err
 			}
-			docs = append(docs, lab.Document{Title: item.Name, Text: window.Text})
+			if out.add(window.Text, item.Name) {
+				return nil
+			}
 		}
-		return docs, nil
+		return nil
 	},
 }

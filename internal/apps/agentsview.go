@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
-
-	"go.kenn.io/kennembed/internal/lab"
 )
 
 const (
@@ -54,7 +52,7 @@ var agentsView = app{
 	sample: agentsViewSample,
 }
 
-func agentsViewSample(ctx context.Context, c conn) ([]lab.Document, error) {
+func agentsViewSample(ctx context.Context, c conn, out *sample) error {
 	var page struct {
 		Sessions []struct {
 			ID        string `json:"id"`
@@ -65,9 +63,8 @@ func agentsViewSample(ctx context.Context, c conn) ([]lab.Document, error) {
 		} `json:"sessions"`
 	}
 	if err := c.get(ctx, fmt.Sprintf("/sessions?include_one_shot=true&limit=%d", sampleSessions), &page); err != nil {
-		return nil, err
+		return err
 	}
-	var docs []lab.Document
 	for _, session := range page.Sessions[:min(len(page.Sessions), sampleSessions)] {
 		if session.ID == "" || session.ID == "." || session.ID == ".." || session.DeletedAt != "" || session.Secrets > 0 {
 			continue
@@ -86,7 +83,7 @@ func agentsViewSample(ctx context.Context, c conn) ([]lab.Document, error) {
 		}
 		path := fmt.Sprintf("/sessions/%s/messages?roles=user,assistant&direction=desc&limit=%d&include_dialogue=true", url.PathEscape(session.ID), sampleMessages)
 		if err := c.get(ctx, path, &window); err != nil {
-			return nil, err
+			return err
 		}
 		for _, m := range window.Messages[:min(len(window.Messages), sampleMessages)] {
 			if (m.Role != "user" && m.Role != "assistant") || m.System || m.Thinking || m.Tool || m.Boundary {
@@ -96,13 +93,12 @@ func agentsViewSample(ctx context.Context, c conn) ([]lab.Document, error) {
 			if window.Dialogue != nil {
 				text = window.Dialogue[m.Ordinal]
 			}
-			// Long messages would dominate the time a small sample takes.
-			if text = strings.TrimSpace(text); text != "" {
-				docs = append(docs, lab.Document{Title: title(session.Name, session.First), Text: text})
+			if out.add(text, session.Name, session.First) {
+				return nil
 			}
 		}
 	}
-	return docs, nil
+	return nil
 }
 
 // title returns the first line of the first name that says something, short
@@ -113,8 +109,8 @@ func title(names ...string) string {
 		if !strings.ContainsFunc(name, unicode.IsLetter) {
 			continue
 		}
-		if r := []rune(name); len(r) > 80 {
-			name = strings.TrimSpace(string(r[:79])) + "…"
+		if len(clip(name, 80)) < len(name) {
+			name = strings.TrimSpace(clip(name, 79)) + "…"
 		}
 		return name
 	}

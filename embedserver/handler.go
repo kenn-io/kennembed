@@ -165,16 +165,19 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) embeddings(ctx context.Context, req request, inputs []string) (response, error) {
 	model := req.Model
-	if m, ok := h.engine.(*models); ok && model == "" {
-		// Report the default that served a request naming no model.
-		model = m.defaultModel
+	if m, ok := h.engine.(*models); ok {
+		model = m.textModelName(model)
+	}
+	work, _ := ctx.Value(reservationKey{}).(*reservation)
+	if work != nil {
+		work.model = model
 	}
 	out := response{Object: "list", Model: model, Data: make([]item, len(inputs))}
 	vectors, tokens, _, err := h.embedAllFor(ctx, req.Model, req.Dimensions, inputs)
 	if err != nil {
 		return out, err
 	}
-	if work, ok := ctx.Value(reservationKey{}).(*reservation); ok {
+	if work != nil {
 		work.output(model, vectors)
 	}
 	for i, vector := range vectors {

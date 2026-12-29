@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kennembed/internal/apps"
@@ -176,8 +177,13 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		m.setLimits(opts.Limits)
 	}
 	var path string
+	var history *lab.History
 	defer func() {
+		// Native batches can record GPU time until the engine finishes closing.
 		err = errors.Join(err, engine.Close())
+		if history != nil {
+			err = errors.Join(err, history.Close())
+		}
 		if path != "" {
 			err = errors.Join(err, os.Remove(path))
 		}
@@ -202,17 +208,27 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	embeddings.pairs = opts.pairs
 	kitHandler := localModelHandler(local)
-	history, err := lab.Open(ctx, opts.DataDir)
+	history, err = lab.Open(ctx, opts.DataDir)
 	if err != nil {
 		return fmt.Errorf("open embedding activity: %w", err)
 	}
-	defer func() { err = errors.Join(err, history.Close()) }()
 	if m, ok := engine.(*models); ok {
 		m.history = history
 	}
 	dash := dashboard{history: history, handler: embeddings, admission: admission, library: opts.Library}
 	ui := web.Handler()
+	// Serve registers new connections synchronously. Close interrupts I/O
+	// but the handlers can still be recording their final usage.
+	var connections sync.WaitGroup
 	server := &http.Server{
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			switch state {
+			case http.StateNew:
+				connections.Add(1)
+			case http.StateClosed, http.StateHijacked:
+				connections.Done()
+			}
+		},
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !allowLoopbackRequest(w, r, ep, opts) {
@@ -350,6 +366,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		err = nil
 	}
 	err = errors.Join(err, <-shutdown)
+	connections.Wait()
 	// Drain decoded previews and synchronous native calls before closing models,
 	// even after Close has interrupted their HTTP connections. Hold both gates
 	// through cleanup.

@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-
-	"go.kenn.io/kennembed/internal/lab"
 )
 
 // Reading a message body takes one request each.
@@ -52,8 +50,7 @@ var msgvault = app{
 		}
 		return out, nil
 	},
-	sample: func(ctx context.Context, c conn) ([]lab.Document, error) {
-		var docs []lab.Document
+	sample: func(ctx context.Context, c conn, out *sample) error {
 		for page := 1; page <= sampleMail/100; page++ {
 			var list struct {
 				Messages []struct {
@@ -61,7 +58,7 @@ var msgvault = app{
 				} `json:"messages"`
 			}
 			if err := c.get(ctx, fmt.Sprintf("/messages?page=%d&page_size=100", page), &list); err != nil {
-				return nil, err
+				return err
 			}
 			for _, item := range list.Messages {
 				var m struct {
@@ -71,21 +68,23 @@ var msgvault = app{
 					DeletedAt    string `json:"deleted_at"`
 				}
 				if err := c.get(ctx, fmt.Sprintf("/messages/%d", item.ID), &m); err != nil {
-					return nil, err
+					return err
 				}
 				if m.Body == "" || m.DeletedAt != "" {
 					continue
 				}
 				// msgvault embeds the subject with the body.
 				if m.Subject != "" {
-					m.Body = "Subject: " + m.Subject + "\n\n" + m.Body
+					m.Body = "Subject: " + clip(m.Subject, maxText) + "\n\n" + clip(m.Body, maxText)
 				}
-				docs = append(docs, lab.Document{Title: cmp.Or(m.Subject, m.Conversation), Text: m.Body})
+				if out.add(m.Body, cmp.Or(m.Subject, m.Conversation)) {
+					return nil
+				}
 			}
 			if len(list.Messages) < 100 {
 				break
 			}
 		}
-		return docs, nil
+		return nil
 	},
 }

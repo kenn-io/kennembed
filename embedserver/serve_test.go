@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/hometest"
@@ -112,9 +113,61 @@ func TestServeDiscoveryAndCancellation(t *testing.T) {
 				records, err := store.List()
 				require.NoError(t, err)
 				assert.Empty(t, records)
+				history, err := lab.Open(t.Context(), store.Dir)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, history.Close()) }()
+				var failures int64
+				for _, hour := range history.Snapshot().Hours {
+					failures += hour.Clients["other / Nomic Text v1.5"].Failed
+				}
+				assert.Equal(t, int64(1), failures)
 			}
 		})
 	}
+}
+
+func TestServePersistsCanceledBatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{})
+	rt := &blockingTextRuntime{budget: 128}
+	loaded := newModel(blockingBatchRuntime{rt})
+	rt.onInferBatch = func(context.Context, [][]int) ([][]float32, error) {
+		close(entered)
+		// This native call outlives the HTTP request, until the model drains.
+		<-loaded.closedCh
+		return [][]float32{{1, 0, 0, 0}}, nil
+	}
+	m := openTestModels(t)
+	m.defaultModel = "Qwen/Qwen3-Embedding-4B-GGUF:Q4_K_M"
+	m.openText = func(context.Context, string, string, string) (*model, error) { return loaded, nil }
+	store, record, done := startServe(t, ctx, t.TempDir(), m, daemon.Endpoint.ListenContext)
+	requestDone := startEmbeddingRequest(t, record, "/v1/embeddings", `{"input":"x"}`)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "batch did not start")
+	}
+	cancel()
+	<-requestDone
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "shutdown did not drain the batch")
+	}
+
+	history, err := lab.Open(t.Context(), store.Dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, history.Close()) }()
+	var gpu float64
+	var failures int64
+	for _, hour := range history.Snapshot().Hours {
+		gpu += hour.GPUTimeMS
+		failures += hour.Clients["other / Qwen3 4B"].Failed
+	}
+	assert.Positive(t, gpu)
+	assert.Equal(t, int64(1), failures)
 }
 
 func TestServeRejectsStartup(t *testing.T) {

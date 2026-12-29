@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kennembed/embedserver"
+	"go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedgpu"
 	"go.kenn.io/kit/hometest"
 	"go.kenn.io/kit/provenance"
@@ -178,6 +182,40 @@ func TestProbeGPU(t *testing.T) {
 	var report embedgpu.Report
 	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 	assert.Equal(t, embedgpu.Schema, report.Schema)
+}
+
+func TestBenchmarkSendsClientModelPath(t *testing.T) {
+	isolate(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile("blob", []byte("GGUF"), 0o600))
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/ping", daemon.NewPingHandler(daemon.PingHandlerOptions{Service: embedlocal.Service, Version: embedlocal.Version}))
+	mux.HandleFunc("POST /api/benchmark", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Model string }
+		assert.NoError(t, json.UnmarshalRead(r.Body, &in))
+		assert.NoError(t, json.MarshalWrite(w, in))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	record := daemon.NewRuntimeRecord(embedlocal.Service, embedlocal.Version, daemon.Endpoint{Network: daemon.NetworkTCP, Address: server.Listener.Addr().String()})
+	store := daemon.RuntimeStore{Dir: t.TempDir(), Prefix: embedlocal.Service}
+	_, err = store.Write(record)
+	require.NoError(t, err)
+	for ref, want := range map[string]string{
+		"./local.gguf":            filepath.Join(cwd, "local.gguf"),
+		"blob":                    filepath.Join(cwd, "blob"),
+		"org/model:Q8_0":          "org/model:Q8_0",
+		"ollama:nomic-embed-text": "ollama:nomic-embed-text",
+	} {
+		code, out, stderr := execute(t, []string{"benchmark", "--data-dir", store.Dir, "--model", ref}, nil)
+		require.Zero(t, code, stderr)
+		var sent struct{ Model string }
+		require.NoError(t, json.Unmarshal([]byte(out), &sent))
+		assert.Equal(t, want, sent.Model)
+	}
 }
 
 func TestResolveLocalModel(t *testing.T) {

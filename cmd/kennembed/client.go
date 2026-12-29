@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kennembed/internal/apps"
 	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -86,6 +87,12 @@ func clientCommand(cmd *cobra.Command, opts embedserver.Options, action string, 
 			}
 		}
 		in.Model = opts.DefaultModel
+		// The server can have a different working directory.
+		if file, local, err := embedassets.LocalModelPath(in.Model); err != nil {
+			return err
+		} else if local {
+			in.Model = file
+		}
 		in.Download, _ = cmd.Flags().GetBool("download")
 		body = &in
 	}

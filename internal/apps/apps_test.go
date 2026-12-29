@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"os"
@@ -49,6 +50,31 @@ func TestSample(t *testing.T) {
 	assert.Equal(t, []lab.Document{{Title: "Fix the build", Text: "A short answer"}, {Title: "Fix the build", Text: strings.Repeat("a", maxText)}, {Title: "Fix the build", Text: "A question"}, {Title: "Named", Text: "Visible"}}, docs)
 }
 
+func TestSampleStopsReadingAtLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, char     string
+		want, sessions int
+	}{
+		{"items", "x", 256, 16},
+		{"bytes", "🌙", 84, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			message := fmt.Sprintf(`{"role":"user","content":"%s"}`, strings.Repeat(tc.char, 2000))
+			// The last session must never be fetched, even if it has more messages.
+			sessions := strings.Repeat(`{"id":"full"},`, tc.sessions) + `{"id":"extra"}`
+			window := strings.TrimSuffix(strings.Repeat(message+",", 16), ",")
+			embedtest.AgentsView(t, answers(t, "", map[string]string{
+				"GET /sessions?include_one_shot=true&limit=24":                                                   `{"sessions":[` + sessions + `]}`,
+				"GET /sessions/full/messages?roles=user,assistant&direction=desc&limit=16&include_dialogue=true": `{"messages":[` + window + `]}`,
+			}))
+			docs, err := Sample(t.Context(), "agentsview")
+			require.NoError(t, err)
+			require.Len(t, docs, tc.want)
+			assert.Equal(t, strings.Repeat(tc.char, 1900), docs[tc.want-1].Text)
+		})
+	}
+}
+
 func TestSampleRejectsRedirectsAndEmptyArchives(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusOK} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -88,8 +114,19 @@ func answers(t *testing.T, key string, replies map[string]string) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		reply, ok := replies[r.Method+" "+r.URL.RequestURI()]
-		if !assert.True(t, ok, "unexpected request %s %s", r.Method, r.URL) {
+		route := r.Method + " " + r.URL.RequestURI()
+		if route == "POST /renditions/windows" {
+			var selection map[string]any
+			if !assert.NoError(t, json.UnmarshalRead(r.Body, &selection)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			body, err := json.Marshal(selection, json.Deterministic(true))
+			assert.NoError(t, err)
+			route += " " + string(body)
+		}
+		reply, ok := replies[route]
+		if !assert.True(t, ok, "unexpected request %s", route) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -98,6 +135,13 @@ func answers(t *testing.T, key string, replies map[string]string) http.Handler {
 }
 
 func TestReadsEachApp(t *testing.T) {
+	const vault = "11111111-1111-4111-8111-111111111111"
+	const lease = "22222222-2222-4222-8222-222222222222"
+	const plan = "33333333-3333-4333-8333-333333333333"
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	window := func(node int, version, attachment string) string {
+		return fmt.Sprintf(`POST /renditions/windows {"attachment_id":"%s","content_version_id":"%s","max_chars":1900,"node_id":%d,"vault_id":"%s"}`, attachment, version, node, vault)
+	}
 	kataDir := func() string {
 		dir := filepath.Join(os.Getenv("KATA_HOME"), "runtime", "0123456789ab")
 		require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -133,12 +177,15 @@ func TestReadsEachApp(t *testing.T) {
 			map[string]string{
 				"GET /processing/local/status": `{"active":true,"provider":"local"}`,
 				"POST /processing/local/lanes": `{"lanes":[{"input_kind":"rendition_chunk","model":"proposed"},{"input_kind":"rendition_chunk","existing":true,"model":"granite","dimensions":384}]}`,
-				"GET /vault":                   `{"vault_id":"v"}`,
-				"GET /documents?sort=modified_at&direction=desc&page_size=200": `{"items":[{"name":"photo.jpg"},{"name":"lease.pdf","active_renditions":[{"attachment_id":"a"}]},{"name":"plan.md","active_renditions":[{"attachment_id":"b"}]}]}`,
-				"POST /renditions/windows":                                     `{"text":"Some text"}`,
+				"GET /vault":                   `{"vault_id":"` + vault + `"}`,
+				"GET /documents?sort=modified_at&direction=desc&page_size=200": fmt.Sprintf(`{"items":[{"name":"photo.jpg"},
+					{"name":"lease.pdf","node_id":31,"content_version_id":"%s","active_renditions":[{"attachment_id":"%s"}]},
+					{"name":"plan.md","node_id":42,"content_version_id":"%s","active_renditions":[{"attachment_id":"%s"}]}]}`, lease, a, plan, b),
+				window(31, lease, a): `{"text":"Rent is due"}`,
+				window(42, plan, b):  `{"text":"Move in June"}`,
 			},
 			Setup{"granite", 384, 0, Kennembed},
-			[]lab.Document{{Title: "lease.pdf", Text: "Some text"}, {Title: "plan.md", Text: "Some text"}},
+			[]lab.Document{{Title: "lease.pdf", Text: "Rent is due"}, {Title: "plan.md", Text: "Move in June"}},
 		},
 		{
 			"kata", func() embedtest.Daemon {

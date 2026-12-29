@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Chip, DetailDrawer } from "@kenn-io/kit-ui";
+  import { DetailDrawer } from "@kenn-io/kit-ui";
   import { ExternalLink } from "@lucide/svelte";
   import {
     type Benchmark,
@@ -26,7 +26,6 @@
     model: Model;
     need: Need;
     minutes: number | null;
-    // Set when the app uses this model today.
     current: AppSetup | undefined;
     copy: { reference: string; from: "kennembed" | "ollama" } | undefined;
     onclose: () => void;
@@ -40,7 +39,6 @@
 <DetailDrawer title={model.title} {onclose}>
   <div class="details">
     <div class="line">
-      {#if current}<Chip uppercase={false} tone="warning">In use</Chip>{/if}
       <a href={page(model.name)}>Hugging Face <ExternalLink size={12} /></a>
     </div>
     <dl>
@@ -57,7 +55,7 @@
       <dd>
         {size(indexBytes(model.dimensions, need.archive))} for {need.archive.toLocaleString(
           "en-US",
-        )} vectors
+        )} vectors at {model.dimensions} dimensions
       </dd>
       <dt>Download</dt>
       <dd>{copy ? "On this computer" : size(model.download)}</dd>
@@ -79,26 +77,22 @@
       {/each}
     </dl>
 
-    <h3>{work.label} setup</h3>
-    {#if current}
-      <p>
-        Already in use through {current.Provider === "ollama"
-          ? "Ollama"
-          : current.Provider === "kennembed"
-            ? "Kennembed"
-            : "another server"}. Keeping the existing index requires no rebuild.
-      </p>
-    {:else}
-      <p>
-        {copy
-          ? "Use the existing weights"
-          : "Download " + size(model.download)}, set {work.label} to {model.title}
-        with {model.dimensions} dimensions and rebuild the index for {need.archive.toLocaleString(
-          "en-US",
-        )}
-        {work.items}.
-      </p>
+    {#if current?.Model}
+      <h3>Current {work.label} index</h3>
+      <dl>
+        <dt>Model ID</dt>
+        <dd class="whole">{current.Model}</dd>
+        <dt>Dimensions</dt>
+        <dd>{current.Dimensions || "Unknown"}</dd>
+      </dl>
     {/if}
+
+    <h3>Proposed Kennembed setup for {work.label}</h3>
+    <p>
+      {copy ? "Use the existing weights" : "Download " + size(model.download)}.
+      Rebuild the index if you change the weights, dimensions or prefixes, even
+      within the same model family.
+    </p>
     <dl>
       <dt>Server URL</dt>
       <dd class="whole">{location.origin}/{need.app}/v1</dd>

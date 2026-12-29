@@ -59,7 +59,7 @@ type app struct {
 	// when only its owner can supply it.
 	key     func(metadata map[string]string) (string, error)
 	current func(context.Context, conn) (Setup, error)
-	sample  func(context.Context, conn) ([]lab.Document, error)
+	sample  func(context.Context, conn, *sample) error
 }
 
 var apps = map[string]app{
@@ -80,26 +80,34 @@ func Current(ctx context.Context, name string) (Setup, error) {
 // Sample returns recent text from a running app, newest first.
 func Sample(ctx context.Context, name string) ([]lab.Document, error) {
 	return use(ctx, name, func(a app, c conn) ([]lab.Document, error) {
-		all, err := a.sample(ctx, c)
-		if err != nil {
+		var out sample
+		if err := a.sample(ctx, c, &out); err != nil {
 			return nil, err
 		}
-		var docs []lab.Document
-		size := 0
-		for _, doc := range all {
-			doc.Text = clip(strings.TrimSpace(doc.Text), maxText)
-			if size += len(doc.Text); len(docs) == maxItems || size > maxSample {
-				break
-			}
-			if doc.Text != "" {
-				docs = append(docs, lab.Document{Title: title(doc.Title), Text: doc.Text})
-			}
-		}
-		if len(docs) < 2 {
+		if len(out.docs) < 2 {
 			return nil, fmt.Errorf("%s has fewer than two recent items to compare", a.label)
 		}
-		return docs, nil
+		return out.docs, nil
 	})
+}
+
+type sample struct {
+	docs []lab.Document
+	size int
+}
+
+// add retains only the clipped text and reports when the reader should stop.
+func (s *sample) add(text string, names ...string) bool {
+	text = clip(strings.TrimSpace(text), maxText)
+	if text == "" {
+		return false
+	}
+	if s.size+len(text) > maxSample {
+		return true
+	}
+	s.size += len(text)
+	s.docs = append(s.docs, lab.Document{Title: strings.Clone(title(names...)), Text: strings.Clone(text)})
+	return len(s.docs) == maxItems || s.size == maxSample
 }
 
 // conn talks to one running daemon.
@@ -242,8 +250,11 @@ func provider(endpoint string) string {
 }
 
 func clip(s string, most int) string {
-	if r := []rune(s); len(r) > most {
-		return string(r[:most])
+	for i := range s {
+		if most == 0 {
+			return s[:i]
+		}
+		most--
 	}
 	return s
 }
