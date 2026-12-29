@@ -197,6 +197,24 @@ func TestNativeOCR(t *testing.T) {
 	}
 }
 
+func TestNativeOCRUnreadableImage(t *testing.T) {
+	m, _ := nativeReader(t, "OCR", ocrModel)
+	for _, tc := range []struct{ file, media string }{
+		{"testdata/sign.jpg", "jpeg"},
+		{"testdata/screenshot.png", "png"},
+	} {
+		t.Run(tc.media, func(t *testing.T) {
+			data, err := os.ReadFile(tc.file)
+			require.NoError(t, err)
+			data = data[:len(data)/2]
+			_, _, err = image.DecodeConfig(bytes.NewReader(data))
+			require.NoError(t, err)
+			body := imageMessage(t, ocrModel, "Text Recognition:", tc.media, 1, data)
+			requireChatError(t, chatPost(t.Context(), m, body), 415, "unsupported_content")
+		})
+	}
+}
+
 func TestNativeOCRBlank(t *testing.T) {
 	m, _ := nativeReader(t, "OCR", ocrModel)
 	blank := image.NewGray(image.Rect(0, 0, 800, 600))

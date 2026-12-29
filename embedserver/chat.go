@@ -71,8 +71,12 @@ func chatImage(w http.ResponseWriter, url string, spec readerSpec) ([]byte, bool
 	}
 	raw, err := base64.StdEncoding.DecodeString(data)
 	cfg, format, decodeErr := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil || decodeErr != nil || header != "data:image/"+format+";base64" || cfg.Height <= 0 || cfg.Width <= 0 {
+	if err != nil || (decodeErr == nil && header != "data:image/"+format+";base64") {
 		writeError(w, 400, "invalid_request", "invalid image")
+		return nil, false
+	}
+	if decodeErr != nil || cfg.Height <= 0 || cfg.Width <= 0 {
+		writeError(w, 415, "unsupported_content", errReaderInput.Error())
 		return nil, false
 	}
 	edge := maxPairEdge

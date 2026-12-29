@@ -66,13 +66,15 @@ kenn_reader * kenn_reader_open(llama_model * model, const char * projector, ggml
 int kenn_reader_prepare(kenn_reader * r, const char * text, const unsigned char * image, size_t size) try {
     r->chunks.reset();
     auto vision = r->vision.get();
-    mtmd::bitmap_ptr bitmap;
     common_chat_templates_inputs inputs;
     auto & msg = inputs.messages.emplace_back();
     msg.role = "user";
     msg.content = r->image_first ? std::string(mtmd_default_marker()) + text : text;
-    bitmap.reset(mtmd_helper_bitmap_init_from_buf(vision, image, size, false, mtmd_helper_init_opt_default()).bitmap);
-    if (!bitmap) return -1;
+    auto decoded = mtmd_helper_bitmap_init_from_buf(vision, image, size, false, mtmd_helper_init_opt_default());
+    // mtmd can fall back to video when it cannot decode a still image.
+    mtmd_helper::video_ptr video(decoded.video_ctx);
+    mtmd::bitmap_ptr bitmap(decoded.bitmap);
+    if (!bitmap || video) return -1;
     if (!r->image_first) {
         msg.content += "\n";
         msg.content += mtmd_default_marker();
@@ -88,7 +90,7 @@ int kenn_reader_prepare(kenn_reader * r, const char * text, const unsigned char 
     mtmd_input_part prefix{&before, nullptr}, photo{nullptr, bitmap.get()}, suffix{&after, nullptr};
     const mtmd_input_part * parts[] = {&prefix, &photo, &suffix};
     mtmd::input_chunks_ptr chunks(mtmd_input_chunks_init());
-    if (mtmd_tokenize_from_parts(vision, chunks.get(), parts, 3, true)) return -1;
+    if (mtmd_tokenize_from_parts(vision, chunks.get(), parts, 3, true)) return -3;
     auto count = mtmd_helper_get_n_tokens(chunks.get());
     if (count >= llama_n_ctx(r->ctx.get())) return -2;
     r->chunks = std::move(chunks);

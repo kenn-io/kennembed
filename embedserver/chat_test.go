@@ -184,6 +184,8 @@ func TestChatValidation(t *testing.T) {
 	}
 	content := func(value string) string { return strings.Replace(chatBody, chatContentJSON, value, 1) }
 	imageBody := withImages(inline(1, 1))
+	requireChatError(t, chatPost(t.Context(), m, withImages("data:image/png;base64,AAAA")), 415, "unsupported_content")
+	requireChatError(t, chatPost(t.Context(), m, withImages("data:image/png;base64,!!!!")), 400, "invalid_request")
 	requireChatError(t, chatPost(t.Context(), m, strings.Replace(chatBody, `"hello"`, `"first\u0000second"`, 1)), 400, "invalid_request")
 	for _, tc := range []struct {
 		body, field string
@@ -216,7 +218,6 @@ func TestChatValidation(t *testing.T) {
 		{"stream false", strings.TrimSuffix(chatBody, "}") + `,"stream":false}`, 400},
 		{"image before text", content(`[{"type":"image_url","image_url":{"url":"` + inline(1, 1) + `"}},{"type":"text","text":"read"}]`), 400},
 		{"wrong image type", strings.Replace(imageBody, `"type":"image_url"`, `"type":"text"`, 1), 400},
-		{"corrupt PNG", withImages("data:image/png;base64,AAAA"), 400},
 		{"model", strings.Replace(chatBody, visionModel, "other", 1), 400},
 		{"zero tokens", strings.TrimSuffix(chatBody, "}") + `,"max_tokens":0}`, 400},
 		{"role", strings.Replace(chatBody, "user", "system", 1), 400},
