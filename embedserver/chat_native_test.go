@@ -251,5 +251,15 @@ func TestNativeTinyOCR(t *testing.T) {
 	line := image.NewRGBA(image.Rect(0, 0, 900, 84))
 	draw.Draw(line, line.Bounds(), src, image.Pt(120, 230), draw.Src)
 	require.Equal(t, "Quarterly invoice 48213", read(line))
+	for _, ink := range []uint8{0, 255} {
+		transparent := image.NewNRGBA(line.Bounds())
+		for y := range line.Bounds().Dy() {
+			for x := range line.Bounds().Dx() {
+				alpha := 255 - color.GrayModel.Convert(line.RGBAAt(x, y)).(color.Gray).Y
+				transparent.SetNRGBA(x, y, color.NRGBA{R: ink, G: ink, B: ink, A: alpha})
+			}
+		}
+		require.Equal(t, "Quarterly invoice 48213", read(transparent))
+	}
 	require.Empty(t, read(image.NewGray(image.Rect(0, 0, 320, 240))))
 }

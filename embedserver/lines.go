@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"image"
+	"image/color"
 	"math"
 	"slices"
 	"strings"
@@ -35,6 +36,13 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return completion{}, errReaderInput
+	}
+	// Both models discard alpha. Keep light and dark ink visible on clear PNGs.
+	if opaque, ok := src.(interface{ Opaque() bool }); !ok || !opaque.Opaque() {
+		flat := image.NewRGBA(src.Bounds())
+		draw.Draw(flat, flat.Bounds(), image.NewUniform(color.Gray{Y: 128}), image.Point{}, draw.Src)
+		draw.Draw(flat, flat.Bounds(), src, src.Bounds().Min, draw.Over)
+		src = flat
 	}
 	width, height := float64(src.Bounds().Dx()), float64(src.Bounds().Dy())
 	scale := min(2000/max(width, height), max(1, 736/min(width, height)))
