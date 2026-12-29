@@ -854,7 +854,8 @@
                     "type": "string",
                     "enum": [
                       "Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0",
-                      "ggml-org/GLM-OCR-GGUF:Q8_0"
+                      "ggml-org/GLM-OCR-GGUF:Q8_0",
+                      "PaddlePaddle/PP-OCRv6_tiny"
                     ]
                   },
                   "messages": {

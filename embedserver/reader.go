@@ -15,6 +15,7 @@ import (
 const (
 	visionModel   = "Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0"
 	ocrModel      = "ggml-org/GLM-OCR-GGUF:Q8_0"
+	tinyModel     = "PaddlePaddle/PP-OCRv6_tiny"
 	readerContext = 8192
 )
 
@@ -24,14 +25,20 @@ var (
 )
 
 type readerSpec struct {
-	name             string
+	name, folder     string
 	imageFirst       bool
 	model, projector *embedassets.Asset
 }
 
 var ocrWeights = embedassets.Asset{Name: "GLM-OCR-Q8_0.gguf", Size: 950433408, URL: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/65a42de1148dbed2297e922b5dbc7d9b70c36578/GLM-OCR-Q8_0.gguf", Digest: "45bc244a6446aff850521dc41f18bc8d7105ad5f0c2c8c28af04e7cc4f4d50b1"}
 var ocrProjector = embedassets.Asset{Name: "mmproj-GLM-OCR-Q8_0.gguf", Size: 484403648, URL: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/65a42de1148dbed2297e922b5dbc7d9b70c36578/mmproj-GLM-OCR-Q8_0.gguf", Digest: "9c4b58e33e316ed142eb5dcb41abec3844d3e6e5dc361ffb782c3fa9d175141f"}
-var readers = []readerSpec{{name: visionModel}, {name: ocrModel, imageFirst: true, model: &ocrWeights, projector: &ocrProjector}}
+var tinyDetector = embedassets.Asset{Name: "det.onnx", Size: 1780590, URL: "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx", Digest: "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"}
+var tinyRecognizer = embedassets.Asset{Name: "rec.onnx", Size: 4462639, URL: "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30/inference.onnx", Digest: "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"}
+var readers = []readerSpec{
+	{name: visionModel},
+	{name: ocrModel, folder: "glm-ocr", imageFirst: true, model: &ocrWeights, projector: &ocrProjector},
+	{name: tinyModel, folder: "pp-ocrv6-tiny", model: &tinyDetector, projector: &tinyRecognizer},
+}
 
 func readerFor(name string) (readerSpec, bool) {
 	for _, spec := range readers {
@@ -47,7 +54,7 @@ func (env engineEnv) resolveVision(ctx context.Context, spec readerSpec, offline
 		return "", "", err
 	}
 	if spec.model != nil {
-		cache := filepath.Join(env.dir, "glm-ocr")
+		cache := filepath.Join(env.dir, spec.folder)
 		paths := make([]string, 0, 2)
 		for _, asset := range []*embedassets.Asset{spec.model, spec.projector} {
 			path, err := resolveBuiltinVision(ctx, cache, *asset, offline)
@@ -74,18 +81,30 @@ func (env engineEnv) resolveVision(ctx context.Context, spec readerSpec, offline
 }
 
 type reader struct {
+	lines     *lineReader
 	shim      *hfShim
 	handle    uintptr
 	device    llamaDevice
 	freeModel func()
 }
 
-func (s *textSlot) closeReader() {
+func (r *reader) placement() string {
+	if r.lines != nil {
+		return "CPU (ONNX Runtime)"
+	}
+	return r.device.placement()
+}
+
+func (s *textSlot) closeReader() error {
 	if r := s.reader; r != nil {
+		s.reader = nil
+		if r.lines != nil {
+			return errors.Join(r.lines.detector.Close(), r.lines.recognizer.Close())
+		}
 		r.shim.readerClose(r.handle)
 		r.freeModel()
-		s.reader = nil
 	}
+	return nil
 }
 
 type completion struct {
@@ -125,7 +144,7 @@ func (m *models) chat(ctx context.Context, spec readerSpec, text string, image [
 		m.slotsMu.Lock()
 		slot.reader = r
 		m.slotsMu.Unlock()
-		_, _ = fmt.Fprintln(m.log, spec.name+" runs on "+r.device.placement())
+		_, _ = fmt.Fprintln(m.log, spec.name+" runs on "+r.placement())
 		if r.device.isCPU && m.onCPUText != nil {
 			m.onCPUTextOnce.Do(m.onCPUText)
 		}
@@ -143,6 +162,9 @@ func (m *models) chat(ctx context.Context, spec readerSpec, text string, image [
 }
 
 func (r *reader) run(ctx context.Context, text string, image []byte, limit int) (completion, error) {
+	if r.lines != nil {
+		return r.lines.read(ctx, image)
+	}
 	n := int(r.shim.readerPrepare(r.handle, text, unsafe.SliceData(image), uintptr(len(image))))
 	switch n {
 	case -1:

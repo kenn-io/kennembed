@@ -82,7 +82,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.KIT_EMBED_TEST_DIR }}
-          key: kennembed-models-${{ runner.os }}-${{ runner.arch }}-nomic-cf5b5a86-d241a60d-gguf-f7af6f66-vision-53b4287e-ocr-45bc244a-9c4b58e3-faces-af6d057c-f12e1279-${{ hashFiles('embedserver/testdata/faces/*') }}
+          key: kennembed-models-${{ runner.os }}-${{ runner.arch }}-nomic-cf5b5a86-d241a60d-gguf-f7af6f66-vision-53b4287e-ocr-45bc244a-9c4b58e3-tiny-193bab7a-9ef676d6-faces-af6d057c-f12e1279-${{ hashFiles('embedserver/testdata/faces/*') }}
       - name: Stage verified model and photograph fixtures
         shell: bash
         run: .github/actions/kit-retry/kit-retry 3 5 go run .github/scripts/stage-embed-test.go
@@ -101,7 +101,7 @@ jobs:
           KIT_EMBED_TEST_OCR: "1"
           KIT_EMBED_TEST_OCR_CPU: ${{ runner.os == 'macOS' && '1' || '0' }}
           LLAMA_CACHE: ${{ runner.temp }}/llama-cache
-        run: go test -v -timeout 30m ./embedserver -run '^TestNative(Vision|OCR)$'
+        run: go test -v -timeout 30m ./embedserver -run '^TestNative(Vision|OCR|TinyOCR)$'
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: bundle-kennembed-${{ matrix.os }}
@@ -133,7 +133,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.KIT_EMBED_TEST_DIR }}
-          key: kennembed-models-${{ runner.os }}-${{ runner.arch }}-nomic-cf5b5a86-d241a60d-gguf-f7af6f66-vision-53b4287e-ocr-45bc244a-9c4b58e3-faces-af6d057c-f12e1279-${{ hashFiles('embedserver/testdata/faces/*') }}
+          key: kennembed-models-${{ runner.os }}-${{ runner.arch }}-nomic-cf5b5a86-d241a60d-gguf-f7af6f66-vision-53b4287e-ocr-45bc244a-9c4b58e3-tiny-193bab7a-9ef676d6-faces-af6d057c-f12e1279-${{ hashFiles('embedserver/testdata/faces/*') }}
       - name: Stage verified model and photograph fixtures
         shell: bash
         run: .github/actions/kit-retry/kit-retry 3 5 go run .github/scripts/stage-embed-test.go

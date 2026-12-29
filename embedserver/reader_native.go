@@ -32,6 +32,26 @@ func openReader(ctx context.Context, env engineEnv) (*reader, error) {
 	if err != nil {
 		return nil, err
 	}
+	if env.modelName == tinyModel {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		det, err := openORT(env.library, model)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(err, det.Close())
+		}
+		rec, err := openORT(env.library, projector)
+		if err != nil {
+			return nil, errors.Join(err, det.Close())
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(err, det.Close(), rec.Close())
+		}
+		return &reader{lines: &lineReader{det, rec}, device: llamaDevice{isCPU: true}}, nil
+	}
 	dir := filepath.Dir(env.library)
 	shim, err := loadHFShim(dir)
 	if err != nil {
@@ -73,7 +93,7 @@ func openReader(ctx context.Context, env engineEnv) (*reader, error) {
 		}
 		native := shim.readerOpen(handle, projector, gpu, int32(threads), readerContext, imageFirst)
 		if native != 0 {
-			return &reader{shim, native, dev, func() { api.freeModel(handle) }}, nil
+			return &reader{shim: shim, handle: native, device: dev, freeModel: func() { api.freeModel(handle) }}, nil
 		}
 		api.freeModel(handle)
 		failures = errors.Join(failures, api.errorWithLog("cannot open reader on %s", spec.name))
