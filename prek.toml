@@ -1,0 +1,10 @@
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "kennlint-frontmatter"
+name = "Check Markdown frontmatter"
+language = "system"
+entry = "make check-frontmatter BASE_REF=HEAD"
+files = '\.md$'
+pass_filenames = false
