@@ -531,6 +531,7 @@ func serveKit(w http.ResponseWriter, r *http.Request, backend embedclient.Backen
 		writeError(w, 400, "invalid_request", "invalid request")
 		return
 	}
+	identifyModel(r.Context(), req.Model)
 	if openai {
 		req.Inputs = nil
 		var texts []string
@@ -649,6 +650,9 @@ func serveKitEncoded(w http.ResponseWriter, r *http.Request, backend embedclient
 	if len(vectors) != len(req.Inputs) || !validVectors(vectors, req.Dimensions) {
 		writeError(w, 500, "internal_error", "invalid backend response")
 		return
+	}
+	if work, ok := r.Context().Value(reservationKey{}).(*reservation); ok {
+		work.output(vectors)
 	}
 	if store != nil {
 		store(req.Inputs, vectors)

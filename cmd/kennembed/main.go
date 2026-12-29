@@ -10,14 +10,15 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
-	"github.com/kenn-io/kennembed/embedserver"
-	"github.com/kenn-io/kennembed/internal/gpuprobe"
+	"go.kenn.io/kennembed/embedserver"
+	"go.kenn.io/kennembed/internal/gpuprobe"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/secretref"
@@ -30,6 +31,12 @@ func main() {
 func start(args []string, serve func(context.Context, embedserver.Options) error) int {
 	return run(args, func(ctx context.Context, opts embedserver.Options) error {
 		applyCores()
+		stop, err := startTelemetry(ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "kennembed:", err)
+			return err
+		}
+		defer stop()
 		opts.OnCPUText = lowerToBackground
 		return serve(ctx, opts)
 	})
@@ -103,8 +110,9 @@ func exitCode(cmd *cobra.Command, err error) int {
 func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.Command {
 	var probeGPU, offline, versionJSON bool
 	var resolveModel string
+	actions := []string{"serve", "web", "tui", "models", "status", "benchmark"}
 	cmd := &cobra.Command{
-		Use:   "kennembed",
+		Use:   "kennembed [" + strings.Join(actions, "|") + "]",
 		Short: "Serve local text, image and face embeddings on loopback",
 		Long: "kennembed serves text embeddings with llama.cpp and image and face embeddings with ONNX Runtime on a loopback HTTP port.\n\n" +
 			"Settings come from flags, then KENNEMBED_<KEY> environment variables, then the config file (default ~/.kenn/kennembed.toml) " +
@@ -112,14 +120,14 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			"Set KENNEMBED_API_KEY or KENNEMBED_API_KEY_FILE (a private file) to require a bearer token on every request. " +
 			"A server with an API key requires its own --data-dir: local apps find a server in the default directory and send no key.",
 		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) != 0 {
+			if len(args) > 1 || len(args) == 1 && !slices.Contains(actions, args[0]) {
 				return usageError{errors.New("unexpected positional arguments")}
 			}
 			return nil
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if versionJSON {
 				build, err := buildInfo()
@@ -160,12 +168,28 @@ func newCommand(serve func(context.Context, embedserver.Options) error) *cobra.C
 			if opts.Build, err = buildInfo(); err != nil {
 				return usageError{err}
 			}
+			if len(args) == 1 && args[0] != "serve" {
+				if opts.APIKey != "" {
+					return usageError{errors.New("dashboard commands require a local server without an API key")}
+				}
+				if err := clientCommand(cmd, opts, args[0], serve); err != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "kennembed:", err)
+					return err
+				}
+				return nil
+			}
 			// Serve prints its own errors.
 			return serve(ctx, opts)
 		},
 	}
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	flags := cmd.Flags()
+	flags.Bool("download", false, "allow benchmark to download missing weights")
+	flags.String("corpus", "", "benchmark JSON file with Documents, Query and optional zero-based Relevant indices")
+	flags.Bool("agentsview", false, "benchmark a sample from the running local AgentsView daemon")
+	flags.String("query", "", "search query for --agentsview")
+	cmd.MarkFlagsMutuallyExclusive("agentsview", "corpus")
+	cmd.MarkFlagsRequiredTogether("agentsview", "query")
 	flags.String("config", "", "config file (default ~/.kenn/kennembed.toml)")
 	flags.String("listen", "", "loopback listen address (default 127.0.0.1:0)")
 	flags.StringSlice("allowed-hosts", nil, "additional request host names behind a loopback proxy (comma-separated, requires an API key)")

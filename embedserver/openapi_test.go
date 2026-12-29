@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/apps"
+	"go.kenn.io/kennembed/internal/embedtest"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
@@ -75,6 +79,13 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 			{Properties: map[string]*schema{"type": {Enum: []any{"text"}}}, Required: []string{"text"}},
 			{Properties: map[string]*schema{"type": {Enum: []any{"image_url"}}}, Required: []string{"image_url"}},
 		}
+	case sampleRequest:
+		s.Required = []string{"App"}
+		s.Properties["App"].Enum = []any{"agentsview", "msgvault", "docbank", "kata"}
+	case []lab.Document:
+		s.Type, s.Types = "array", nil
+	case lab.Request:
+		s.Required = []string{"Model"}
 	case request:
 		s.Required = []string{"input"}
 	case kitRequest:
@@ -106,6 +117,19 @@ func (*fakeEngine) chat(context.Context, readerSpec, string, []byte, int) (compl
 }
 
 func TestKennembedOpenAPI(t *testing.T) {
+	t.Setenv("OLLAMA_MODELS", t.TempDir())
+	embedtest.AgentsView(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/embeddings/generations":
+			w.WriteHeader(http.StatusNotImplemented)
+		case "/sessions":
+			_, _ = w.Write([]byte(`{"sessions":[{"id":"demo"}]}`))
+		case "/sessions/demo/messages":
+			_, _ = w.Write([]byte(`{"messages":[{"role":"assistant","content":"Shorter vectors"},{"role":"user","content":"Save space"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	engine := &faceEngine{fakeEngine: &fakeEngine{dims: 2}, runFace: func(context.Context, image.Image, embedclient.FaceBox) ([]float32, error) {
@@ -123,6 +147,10 @@ func TestKennembedOpenAPI(t *testing.T) {
 	faceJSON, err := json.Marshal(face)
 	require.NoError(t, err)
 
+	model := filepath.Join(t.TempDir(), "fixture.gguf")
+	require.NoError(t, os.WriteFile(model, []byte("GGUF"), 0600))
+	trial, err := json.Marshal(map[string]string{"Model": model})
+	require.NoError(t, err)
 	type object = map[string]any
 	content := func(s *jsonschema.Schema) object {
 		return object{"application/json": object{"schema": s}}
@@ -136,6 +164,11 @@ func TestKennembedOpenAPI(t *testing.T) {
 		body    string
 	}{
 		{"/api/ping", nil, pingResponse{}, ""},
+		{"/api/models", nil, []lab.ModelInfo{}, ""},
+		{"/api/benchmark", lab.Request{}, lab.Result{}, string(trial)},
+		{"/api/setup", nil, setupInfo{}, ""},
+		{"/api/activity", nil, lab.Activity{}, ""},
+		{"/api/samples", sampleRequest{}, []lab.Document{}, `{"App":"agentsview"}`},
 		{"/v1/models", nil, modelsResponse{}, ""},
 		{"/v1/models/{id}", nil, pairResponse{}, ""},
 		{"/v1/embed", kitRequest{}, kitResponse{}, `{"model":"nomic-embed-text","inputs":[{"role":"query","text":"hello"}]}`},
@@ -165,11 +198,19 @@ func TestKennembedOpenAPI(t *testing.T) {
 				responses["409"] = object{"description": "The requested vector space no longer matches the configured pair", "content": failure}
 				responses["424"] = object{"description": "Model unavailable", "content": failure}
 			}
-			responses["413"] = object{"description": "Request exceeds a size or work limit", "content": failure}
-			responses["429"] = object{"description": "Server at capacity", "content": failure, "headers": object{
-				"Retry-After": object{"schema": object{"type": "integer", "minimum": 1}},
-				"Server":      object{"schema": object{"type": "string", "enum": []string{"kennembed"}}},
-			}}
+			switch tc.in.(type) {
+			case sampleRequest:
+				responses["424"] = object{"description": "App sample unavailable", "content": failure}
+			case lab.Request:
+				responses["409"] = object{"description": "Comparison already running", "content": failure}
+				responses["424"] = object{"description": "Model unavailable", "content": failure}
+			default:
+				responses["413"] = object{"description": "Request exceeds a size or work limit", "content": failure}
+				responses["429"] = object{"description": "Server at capacity", "content": failure, "headers": object{
+					"Retry-After": object{"schema": object{"type": "integer", "minimum": 1}},
+					"Server":      object{"schema": object{"type": "string", "enum": []string{"kennembed"}}},
+				}}
+			}
 			responses["default"] = object{"description": "Request or inference error", "content": failure}
 			in := wireSchema(t, tc.in)
 			op["requestBody"] = object{"required": true, "content": content(in)}
@@ -197,7 +238,40 @@ func TestKennembedOpenAPI(t *testing.T) {
 		if tc.path == "/api/ping" {
 			assert.Equal(t, object{"schema_version": 1.0, "version": "1.2.3"}, reply.(object)["build"])
 		}
+		if tc.path == "/api/setup" {
+			require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
+			av := reply.(object)["Apps"].([]any)[0].(object)
+			assert.Equal(t, "agentsview", av["App"])
+			assert.Empty(t, av["Problem"], "a daemon without an index can still provide samples")
+		}
+		if tc.path == "/api/samples" {
+			require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
+			require.Equal(t, []any{object{"Title": "Untitled", "Text": "Shorter vectors"}, object{"Title": "Untitled", "Text": "Save space"}}, reply)
+		}
 	}
+	// Local aliases use the same wire contract and admission limits.
+	for _, name := range apps.Names() {
+		for _, route := range []string{"/v1/embed", "/v1/embeddings"} {
+			paths["/"+name+route] = object{"$ref": "#/paths/" + strings.ReplaceAll(route, "/", "~1")}
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, record.Endpoint().BaseURL()+"/agentsview/v1/embeddings", strings.NewReader(`{"model":"nomic-embed-text","input":"sample"}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, record.Endpoint().BaseURL()+"/api/activity", nil)
+	require.NoError(t, err)
+	res, err = client.Do(req)
+	require.NoError(t, err)
+	var activity lab.Activity
+	err = json.NewDecoder(res.Body).Decode(&activity)
+	require.NoError(t, res.Body.Close())
+	require.NoError(t, err)
+	require.NotEmpty(t, activity.Hours)
+	assert.Equal(t, int64(1), activity.Hours[len(activity.Hours)-1].Clients["agentsview / Nomic Text v1.5"].Vectors)
 	doc, err := json.MarshalIndent(object{
 		"openapi": "3.1.0", "info": object{"title": "kennembed", "version": embedlocal.Version}, "paths": paths,
 		"components": object{"securitySchemes": object{"bearerAuth": object{"type": "http", "scheme": "bearer", "description": "Required on every request when the server has an API key."}}},

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/kenn-io/kennembed/internal/gpuprobe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/gpuprobe"
 	"go.kenn.io/kit/embedlocal/embedassets"
 )
 

@@ -14,7 +14,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"go.kenn.io/kennembed/internal/apps"
+	"go.kenn.io/kennembed/internal/lab"
+	"go.kenn.io/kennembed/web"
 
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
@@ -35,6 +40,8 @@ type pingResponse struct {
 // nomic-embed-text names mean. Kenn apps pass embedlocal.Granite30MModel explicitly.
 // Runtime records use the kit-embed prefix in DataDir.
 type Options struct {
+	// ShowDashboardURL prints an additional URL for interactive starts.
+	ShowDashboardURL                       bool
 	Limits                                 Limits
 	pairs                                  map[string]modelPair
 	DataDir, Listen, Library, DefaultModel string
@@ -170,8 +177,13 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		m.setLimits(opts.Limits)
 	}
 	var path string
+	var history *lab.History
 	defer func() {
+		// Native batches can record GPU time until the engine finishes closing.
 		err = errors.Join(err, engine.Close())
+		if history != nil {
+			err = errors.Join(err, history.Close())
+		}
 		if path != "" {
 			err = errors.Join(err, os.Remove(path))
 		}
@@ -196,17 +208,54 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	}
 	embeddings.pairs = opts.pairs
 	kitHandler := localModelHandler(local)
+	history, err = lab.Open(ctx, opts.DataDir)
+	if err != nil {
+		return fmt.Errorf("open embedding activity: %w", err)
+	}
+	if m, ok := engine.(*models); ok {
+		m.history = history
+	}
+	dash := dashboard{history: history, handler: embeddings, admission: admission, library: opts.Library}
+	ui := web.Handler()
+	// Serve registers new connections synchronously. Close interrupts I/O
+	// but the handlers can still be recording their final usage.
+	var connections sync.WaitGroup
 	server := &http.Server{
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			switch state {
+			case http.StateNew:
+				connections.Add(1)
+			case http.StateClosed, http.StateHijacked:
+				connections.Done()
+			}
+		},
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !allowLoopbackRequest(w, r, ep, opts) {
 				return
+			}
+			// Clients that can only configure a base URL can still identify
+			// their traffic. Normalize before admission and tracing.
+			app := r.Header.Get("X-Kenn-App")
+			if name, path, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/"); ok && opts.APIKey == "" && (path == "v1/embed" || path == "v1/embeddings") && slices.Contains(apps.Names(), name) {
+				app = name
+				r.URL.Path, r.URL.RawPath = "/"+path, ""
 			}
 			if r.Method == http.MethodPost && (r.URL.Path == "/v1/embed" || r.URL.Path == "/v1/embeddings" || r.URL.Path == "/v1/faces" || r.URL.Path == chatPath) {
 				if !requireJSONContentType(w, r) {
 					return
 				}
 				work, err := admission.begin()
+				if r.URL.Path != chatPath {
+					traced, span := traceRequest(r)
+					defer span.End()
+					r = traced
+					// Only the face route identifies the model without reading the body.
+					if r.URL.Path == "/v1/faces" {
+						work.model = embedassets.FaceModel
+					}
+					defer dash.record(r.Context(), app, work, time.Now())
+				}
 				if err != nil {
 					admission.reject(err)
 					writeLimitError(w, r, err)
@@ -220,6 +269,45 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				return
 			}
 			switch r.URL.Path {
+			case "/api/setup", "/api/activity", "/api/models", "/api/benchmark", "/api/samples":
+				// A shared inference key does not grant access to local data or model files.
+				if opts.APIKey != "" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Cache-Control", "no-store")
+				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+					http.Error(w, "same origin required", http.StatusForbidden)
+					return
+				}
+				if r.URL.Path == "/api/benchmark" || r.URL.Path == "/api/samples" {
+					if r.Method != http.MethodPost {
+						http.Error(w, "POST required", http.StatusMethodNotAllowed)
+						return
+					}
+					if r.URL.Path == "/api/samples" {
+						appSample(w, r)
+						return
+					}
+					traced, span := traceRequest(r)
+					defer span.End()
+					dash.compare(w, traced)
+					return
+				}
+				if r.Method != http.MethodGet {
+					http.Error(w, "GET required", http.StatusMethodNotAllowed)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/setup" {
+					_ = json.MarshalWrite(w, dash.setup(r.Context()))
+					return
+				}
+				if r.URL.Path == "/api/models" {
+					_ = json.MarshalWrite(w, dash.models(r.Context()))
+					return
+				}
+				_ = json.MarshalWrite(w, dash.activity())
 			case "/api/ping":
 				if r.Method != http.MethodGet {
 					w.Header().Set("Allow", http.MethodGet)
@@ -254,7 +342,13 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 				}
 				embeddings.ServeHTTP(w, r)
 			default:
-				http.NotFound(w, r)
+				if opts.APIKey != "" || r.Method != http.MethodGet || (r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/assets/")) {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				ui.ServeHTTP(w, r)
 			}
 		}),
 	}
@@ -265,6 +359,9 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 	if _, err := fmt.Fprintln(os.Stderr, ep.BaseURL()+"/v1"); err != nil {
 		return err
 	}
+	if opts.ShowDashboardURL {
+		fmt.Fprintln(os.Stderr, "Dashboard", ep.BaseURL()+"/")
+	}
 	shutdown := make(chan error, 1)
 	go func() { <-ctx.Done(); shutdown <- server.Close() }()
 	err = server.Serve(listener)
@@ -273,6 +370,7 @@ func serve(ctx context.Context, opts Options, load func(context.Context, string,
 		err = nil
 	}
 	err = errors.Join(err, <-shutdown)
+	connections.Wait()
 	// Drain decoded previews and synchronous native calls before closing models,
 	// even after Close has interrupted their HTTP connections. Hold both gates
 	// through cleanup.

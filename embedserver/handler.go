@@ -86,15 +86,21 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
+	model := req.Model
+	if m, ok := h.engine.(*models); ok {
+		model = m.textModelName(model)
+	}
+	identifyModel(r.Context(), model)
 	if _, local, err := embedassets.LocalModelPath(req.Model); local && err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// An empty model means the server's default text model.
+	// Validate only the supplied name before substituting the server default.
 	if req.Model != "" && !embedassets.ValidTextModelName(req.Model) {
 		http.Error(w, "model not found", http.StatusNotFound)
 		return
 	}
+	req.Model = model
 	var inputs []string
 	var text *string
 	if jsonv2.Unmarshal(req.Input, &text, decodeOptions) == nil && text != nil {
@@ -164,15 +170,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) embeddings(ctx context.Context, req request, inputs []string) (response, error) {
-	model := req.Model
-	if m, ok := h.engine.(*models); ok && model == "" {
-		// Report the default that served a request naming no model.
-		model = m.defaultModel
-	}
-	out := response{Object: "list", Model: model, Data: make([]item, len(inputs))}
+	out := response{Object: "list", Model: req.Model, Data: make([]item, len(inputs))}
 	vectors, tokens, _, err := h.embedAllFor(ctx, req.Model, req.Dimensions, inputs)
 	if err != nil {
 		return out, err
+	}
+	if work, ok := ctx.Value(reservationKey{}).(*reservation); ok {
+		work.output(vectors)
 	}
 	for i, vector := range vectors {
 		embedding := encodeEmbedding(vector, req.Encoding)

@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 
-	"github.com/kenn-io/kennembed/embedserver"
+	"go.kenn.io/kennembed/embedserver"
 )
 
 func TestResolveConfiguredPair(t *testing.T) {

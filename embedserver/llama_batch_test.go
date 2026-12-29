@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kenn-io/kennembed/internal/embedtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/embedtest"
 )
 
 // TestNativeGPUBatchParity runs the fixture through the server's batching

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kennembed/internal/lab"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/hometest"
@@ -112,9 +114,64 @@ func TestServeDiscoveryAndCancellation(t *testing.T) {
 				records, err := store.List()
 				require.NoError(t, err)
 				assert.Empty(t, records)
+				history, err := lab.Open(t.Context(), store.Dir)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, history.Close()) }()
+				var failures int64
+				for _, hour := range history.Snapshot().Hours {
+					failures += hour.Clients["other / Nomic Text v1.5"].Failed
+				}
+				assert.Equal(t, int64(1), failures)
 			}
 		})
 	}
+}
+
+func TestServePersistsCanceledBatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{})
+	rt := &blockingTextRuntime{budget: 128}
+	loaded := newModel(blockingBatchRuntime{rt})
+	rt.onInferBatch = func(context.Context, [][]int) ([][]float32, error) {
+		close(entered)
+		// This native call outlives the HTTP request, until the model drains.
+		<-loaded.closedCh
+		// Send a known measurement through the installed callback. The fake
+		// inference itself can start and finish in the same Windows clock tick.
+		loaded.gpuTime(23 * time.Millisecond)
+		return [][]float32{{1, 0, 0, 0}}, nil
+	}
+	m := openTestModels(t)
+	m.defaultModel = "Qwen/Qwen3-Embedding-4B-GGUF:Q4_K_M"
+	m.openText = func(context.Context, string, string, string) (*model, error) { return loaded, nil }
+	store, record, done := startServe(t, ctx, t.TempDir(), m, daemon.Endpoint.ListenContext)
+	requestDone := startEmbeddingRequest(t, record, "/v1/embeddings", `{"input":"x"}`)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "batch did not start")
+	}
+	cancel()
+	<-requestDone
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "shutdown did not drain the batch")
+	}
+
+	history, err := lab.Open(t.Context(), store.Dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, history.Close()) }()
+	var gpu float64
+	var failures int64
+	for _, hour := range history.Snapshot().Hours {
+		gpu += hour.GPUTimeMS
+		failures += hour.Clients["other / Qwen3 4B"].Failed
+	}
+	assert.GreaterOrEqual(t, gpu, 23.0)
+	assert.Equal(t, int64(1), failures)
 }
 
 func TestServeRejectsStartup(t *testing.T) {
@@ -306,6 +363,19 @@ func TestServePrintsFailureBeforeOwnerRelease(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded, "failure must be published before ownership is released")
 }
 
+func TestTrialRejectsInvalidSampleBeforeModelLookup(t *testing.T) {
+	d := dashboard{}
+	req := lab.Request{Model: filepath.Join(t.TempDir(), "absent.gguf"), Download: true, Query: "q", Documents: []string{"first", ""}}
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/benchmark", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	d.compare(w, r)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "document 2 is empty")
+}
+
 func TestServeRequestAdmission(t *testing.T) {
 	const host = "studio.example.ts.net"
 	const auth = "Bearer test-key"
@@ -329,6 +399,13 @@ func TestServeRequestAdmission(t *testing.T) {
 		ping                                              bool
 		want                                              int
 	}{
+		{base: shared, name: "shared key cannot run local trials", path: "/api/benchmark", host: host, auth: auth, want: http.StatusNotFound},
+		{base: shared, name: "shared key cannot discover apps", path: "/api/setup", host: host, auth: auth, want: http.StatusNotFound},
+		{base: shared, name: "shared key cannot read AgentsView samples", path: "/api/samples", host: host, auth: auth, want: http.StatusNotFound},
+		{base: local, name: "dashboard cross-port", path: "/api/benchmark", origin: "http://localhost:1", contentType: "application/json", want: http.StatusForbidden},
+		{base: local, name: "trial content type", path: "/api/benchmark", contentType: "text/plain", want: http.StatusUnsupportedMediaType},
+		{base: local, name: "trial rejects embedding payload", path: "/api/benchmark", contentType: "application/json", want: http.StatusBadRequest},
+		{base: local, name: "read-only history", path: "/api/activity", contentType: "application/json", want: http.StatusMethodNotAllowed},
 		{base: local, name: "foreign host", host: "rebind.example:1234", contentType: "application/json", want: http.StatusForbidden},
 		{base: local, name: "foreign origin", origin: "https://site.example", contentType: "application/json", want: http.StatusForbidden},
 		{base: local, name: "text plain chat post", path: chatPath, contentType: "text/plain", want: http.StatusUnsupportedMediaType},
@@ -383,5 +460,32 @@ func TestServeRequestAdmission(t *testing.T) {
 			}
 			assert.Equal(t, tc.want == http.StatusOK, called)
 		})
+	}
+}
+
+func TestAgentsViewSampleRequiresLocalJSONPost(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	_, record, done := startServe(t, ctx, t.TempDir(), &fakeEngine{dims: 2}, daemon.Endpoint.ListenContext)
+	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+	base := record.Endpoint().BaseURL()
+	for _, tc := range []struct {
+		method, origin, contentType, body string
+		status                            int
+	}{
+		{"GET", base, "", "", http.StatusMethodNotAllowed},
+		{"POST", "http://localhost:1", "application/json", "{}", http.StatusForbidden},
+		{"POST", base, "text/plain", "{}", http.StatusUnsupportedMediaType},
+		{"POST", base, "application/json", `{"url":"http://example.invalid"}`, http.StatusBadRequest},
+		{"POST", base, "application/json", `{"App":"agentsview"}`, http.StatusFailedDependency},
+	} {
+		req, err := http.NewRequestWithContext(ctx, tc.method, base+"/api/samples", strings.NewReader(tc.body))
+		require.NoError(t, err)
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("Content-Type", tc.contentType)
+		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		require.NoError(t, err)
+		require.NoError(t, res.Body.Close())
+		assert.Equal(t, tc.status, res.StatusCode)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync/atomic"
 
+	"go.kenn.io/kennembed/internal/lab"
+
 	"go.kenn.io/kit/admission"
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/time/rate"
@@ -69,6 +71,8 @@ var (
 // The HTTP handler owns the reservation until it finishes writing the response.
 // A native batch can outlive a canceled request and retains its own GPU slot.
 type reservation struct {
+	usage        lab.Usage
+	model        string
 	releaseModel func()
 	server       *requestAdmission
 	charge       *admission.Reservation
@@ -76,16 +80,20 @@ type reservation struct {
 
 type reservationKey struct{}
 
+// begin returns usage for every attempt. Only admitted requests own a
+// reservation to release, and only a completed output clears the failure.
 func (a *requestAdmission) begin() (*reservation, error) {
+	work := &reservation{server: a, usage: lab.Usage{Failed: 1}}
 	charge, err := a.pending.Try(admission.Weights{"requests": 1})
 	if err != nil {
-		return nil, err
+		return work, err
 	}
 	if a.rate != nil && !a.rate.Allow() {
 		charge.Release()
-		return nil, errBusy
+		return work, errBusy
 	}
-	return &reservation{server: a, charge: charge}, nil
+	work.charge = charge
+	return work, nil
 }
 
 func (r *reservation) release() {
@@ -102,6 +110,8 @@ func reserve(ctx context.Context, inputs, tokens int) error {
 	if r == nil {
 		return nil
 	}
+	r.usage.Inputs += int64(inputs)
+	r.usage.Tokens += int64(tokens)
 	return r.charge.Grow(admission.Weights{"inputs": inputs, "tokens": tokens})
 }
 
