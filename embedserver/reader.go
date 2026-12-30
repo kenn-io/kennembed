@@ -145,7 +145,7 @@ func (m *models) chat(ctx context.Context, spec readerSpec, text string, image [
 		slot.reader = r
 		m.slotsMu.Unlock()
 		_, _ = fmt.Fprintln(m.log, spec.name+" runs on "+r.placement())
-		if r.device.isCPU && m.onCPUText != nil {
+		if r.lines == nil && r.device.isCPU && m.onCPUText != nil {
 			m.onCPUTextOnce.Do(m.onCPUText)
 		}
 	}

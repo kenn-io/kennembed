@@ -215,6 +215,7 @@ func TestNativeOCRBlank(t *testing.T) {
 
 func TestNativeTinyOCR(t *testing.T) {
 	m, r := nativeReader(t, "OCR", tinyModel)
+	m.onCPUText = func() { t.Error("loading tiny OCR lowered process priority") }
 	require.True(t, r.device.isCPU)
 	data, err := os.ReadFile("testdata/screenshot.png")
 	require.NoError(t, err)
@@ -249,6 +250,10 @@ func TestNativeTinyOCR(t *testing.T) {
 		}
 	}
 	require.Equal(t, "Quarterly invoice 48213", read(line.SubImage(inkBounds)))
+	const h = 16
+	small := image.NewRGBA(image.Rect(0, 0, inkBounds.Dx()*h/inkBounds.Dy(), h))
+	draw.BiLinear.Scale(small, small.Bounds(), line, inkBounds, draw.Src, nil)
+	require.Equal(t, "Quarterly invoice 48213", read(small))
 	t.Run("wide strip", func(t *testing.T) {
 		strip := image.NewRGBA(image.Rect(0, 0, 2000, 32))
 		draw.Draw(strip, strip.Bounds(), image.White, image.Point{}, draw.Src)

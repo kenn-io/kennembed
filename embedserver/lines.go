@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/image/math/f64"
 )
 
 // character_dict from the pinned PP-OCRv6_tiny_rec_onnx inference.yml,
@@ -51,17 +50,17 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 	if err != nil {
 		return completion{}, err
 	}
-	boxes := detectLines(scores[0], w, width/float64(w), height/float64(h))
 	var lines []textLine
-	for _, box := range boxes {
-		// Stretch just this box to the recognizer's stride.
+	for _, box := range detectLines(scores[0], w, width/float64(w), height/float64(h)) {
+		rect := image.Rect(int(box.x-box.w/2), int(box.y-box.h/2), int(math.Ceil(box.x+box.w/2)), int(math.Ceil(box.y+box.h/2))).Intersect(src.Bounds())
+		if rect.Empty() {
+			continue
+		}
 		const height = 48
-		steps := int(math.Ceil(height * box.w / box.h / 8))
+		steps := int(math.Ceil(height * float64(rect.Dx()) / float64(rect.Dy()) / 8))
 		width := steps * 8
-		sx, sy := float64(width)/box.w, height/box.h
-		transform := f64.Aff3{sx, 0, (box.w/2 - box.x) * sx, 0, sy, (box.h/2 - box.y) * sy}
 		crop := image.NewRGBA(image.Rect(0, 0, width, height))
-		draw.BiLinear.Transform(crop, transform, src, src.Bounds(), draw.Src, nil)
+		draw.BiLinear.Scale(crop, crop.Bounds(), src, rect, draw.Src, nil)
 		out, err := r.recognizer.runFloat(ctx, "x", []int64{1, 3, height, int64(width)}, bgrPlanes(crop, true), []string{"fetch_name_0"}, []int{steps * len(tinyClasses)}, []int64{1, int64(steps), int64(len(tinyClasses))})
 		if err != nil {
 			return completion{}, err
