@@ -54,9 +54,6 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 	boxes := detectLines(scores[0], w, width/float64(w), height/float64(h))
 	var lines []textLine
 	for _, box := range boxes {
-		if err := ctx.Err(); err != nil {
-			return completion{}, err
-		}
 		// Stretch just this box to the recognizer's stride.
 		const height = 48
 		steps := int(math.Ceil(height * box.w / box.h / 8))
@@ -74,7 +71,7 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 			lines = append(lines, box)
 		}
 	}
-	return completion{text: readingOrder(lines), reason: "stop"}, ctx.Err()
+	return completion{text: readingOrder(lines), reason: "stop"}, nil
 }
 
 // Consume the score map. Join pixels across a one-pixel gap, as RapidOCR's 2×2 dilation does.
