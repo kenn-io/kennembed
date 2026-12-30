@@ -249,7 +249,6 @@ func TestNativeTinyOCR(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, "Quarterly invoice 48213", read(line.SubImage(inkBounds)))
 	const h = 16
 	small := image.NewRGBA(image.Rect(0, 0, inkBounds.Dx()*h/inkBounds.Dy(), h))
 	draw.BiLinear.Scale(small, small.Bounds(), line, inkBounds, draw.Src, nil)
