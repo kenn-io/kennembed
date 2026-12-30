@@ -1,6 +1,10 @@
 package embedserver
 
 import (
+	"context"
+	"crypto/rand"
+	"image"
+	"io"
 	"math"
 	"slices"
 	"testing"
@@ -68,4 +72,29 @@ func TestReadingOrder(t *testing.T) {
 	require.Equal(t, "one two\nthree four", readingOrder(lines, 0))
 	tilted := []textLine{{x: 900, y: 0, h: 24, text: "right"}, {x: 0, y: 16, h: 24, text: "left"}}
 	require.Equal(t, "left right", readingOrder(tilted, -math.Pi/180))
+}
+
+func TestCancelDuringLineDecode(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	magic := rand.Text()
+	var decoded *trackedPage
+	image.RegisterFormat("cancel-during-decode", magic, func(io.Reader) (image.Image, error) {
+		decoded = &trackedPage{Image: image.NewGray(image.Rect(0, 0, 32, 32))}
+		cancel()
+		return decoded, nil
+	}, nil)
+	_, err := new(lineReader).read(ctx, []byte(magic))
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, decoded.used)
+}
+
+type trackedPage struct {
+	image.Image
+	used bool
+}
+
+func (p *trackedPage) Bounds() image.Rectangle {
+	p.used = true
+	return p.Image.Bounds()
 }

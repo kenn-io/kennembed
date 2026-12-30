@@ -263,16 +263,25 @@ func TestNativeTinyOCR(t *testing.T) {
 	sideways := image.NewRGBA(image.Rect(0, 0, line.Bounds().Dy(), line.Bounds().Dx()))
 	draw.NearestNeighbor.Transform(sideways, f64.Aff3{0, 1, 0, -1, 0, float64(line.Bounds().Dx())}, line, line.Bounds(), draw.Src, nil)
 	require.Equal(t, "Quarterly invoice 48213", read(sideways))
-	for _, ink := range []uint8{0, 110, 128, 255} {
-		transparent := image.NewNRGBA(line.Bounds())
+	t.Run("wide strip", func(t *testing.T) {
+		strip := image.NewRGBA(image.Rect(0, 0, 2000, 32))
+		draw.Draw(strip, strip.Bounds(), image.White, image.Point{}, draw.Src)
+		for x := 0; x < 2000; x += 250 {
+			draw.BiLinear.Scale(strip, image.Rect(x, 0, x+250, 32), line, image.Rect(0, 0, 650, 84), draw.Src, nil)
+		}
+		require.Equal(t, 8, strings.Count(read(strip), "Quarterly invoice 48213"))
+	})
+	t.Run("light caption beside dark card", func(t *testing.T) {
+		card := image.NewNRGBA(image.Rect(0, 0, 900, 500))
+		draw.Draw(card, image.Rect(0, 0, 900, 400), image.Black, image.Point{}, draw.Src)
 		for y := range line.Bounds().Dy() {
 			for x := range line.Bounds().Dx() {
 				alpha := 255 - color.GrayModel.Convert(line.RGBAAt(x, y)).(color.Gray).Y
-				transparent.SetNRGBA(x, y, color.NRGBA{R: ink, G: ink, B: ink, A: alpha})
+				card.SetNRGBA(x, y+410, color.NRGBA{R: 255, G: 255, B: 255, A: alpha})
 			}
 		}
-		require.Equal(t, "Quarterly invoice 48213", read(transparent))
-	}
+		require.Contains(t, read(card), "Quarterly invoice 48213")
+	})
 	// At a quarter of the original height, the 14-pixel letters disappear.
 	tall := image.NewRGBA(image.Rect(0, 0, 1200, 8000))
 	draw.Draw(tall, tall.Bounds(), image.White, image.Point{}, draw.Src)

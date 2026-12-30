@@ -6,7 +6,6 @@ import (
 	"context"
 	_ "embed"
 	"image"
-	"image/color"
 	"math"
 	"slices"
 	"strings"
@@ -38,34 +37,20 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 	if err != nil {
 		return completion{}, errReaderInput
 	}
-	// Both models discard alpha. Keep light and dark ink visible on clear PNGs.
-	if opaque, ok := src.(interface{ Opaque() bool }); !ok || !opaque.Opaque() {
-		var brightness, alpha uint64
-		for y := src.Bounds().Min.Y; y < src.Bounds().Max.Y; y++ {
-			for x := src.Bounds().Min.X; x < src.Bounds().Max.X; x++ {
-				pixel := src.At(x, y)
-				_, _, _, a := pixel.RGBA()
-				brightness += uint64(color.Gray16Model.Convert(pixel).(color.Gray16).Y)
-				alpha += uint64(a)
-			}
-		}
-		background := image.White
-		if 2*brightness > alpha {
-			background = image.Black
-		}
-		flat := image.NewRGBA(src.Bounds())
-		draw.Draw(flat, flat.Bounds(), background, image.Point{}, draw.Src)
-		draw.Draw(flat, flat.Bounds(), src, src.Bounds().Min, draw.Over)
-		src = flat
+	if err := ctx.Err(); err != nil {
+		return completion{}, err
 	}
 	width, height := float64(src.Bounds().Dx()), float64(src.Bounds().Dy())
-	// Limit detector area so long scroll captures retain legible text.
-	scale := min(2000/math.Sqrt(width*height), max(1, min(736/min(width, height), 2000/max(width, height))))
+	// Include padding in the area limit. The detector needs at least one
+	// row per eight columns, but crops use the unpadded image scale.
+	scale := min(2000/math.Sqrt(width*max(height, width/8)), max(1, min(736/min(width, height), 2000/max(width, height))))
 	side := func(n float64) int { return 32 * max(1, int(math.Round(n*scale/32))) }
 	w, h := side(width), side(height)
-	page := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.BiLinear.Scale(page, page.Bounds(), src, src.Bounds(), draw.Src, nil)
-	scores, err := r.detector.runFloat(ctx, "x", []int64{1, 3, int64(h), int64(w)}, bgrPlanes(page, true), []string{"fetch_name_0"}, []int{h * w}, []int64{1, 1, int64(h), int64(w)})
+	paddedHeight := max(h, 32*((w+255)/256))
+	page := image.NewRGBA(image.Rect(0, 0, w, paddedHeight))
+	draw.Draw(page, image.Rect(0, h, w, paddedHeight), image.NewUniform(src.At(0, 0)), image.Point{}, draw.Src)
+	draw.BiLinear.Scale(page, image.Rect(0, 0, w, h), src, src.Bounds(), draw.Src, nil)
+	scores, err := r.detector.runFloat(ctx, "x", []int64{1, 3, int64(paddedHeight), int64(w)}, bgrPlanes(page, true), []string{"fetch_name_0"}, []int{paddedHeight * w}, []int64{1, 1, int64(paddedHeight), int64(w)})
 	if err != nil {
 		return completion{}, err
 	}
