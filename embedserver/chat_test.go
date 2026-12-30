@@ -137,7 +137,7 @@ func TestChatReaderLimits(t *testing.T) {
 	m := openTestModels(t)
 	defer func() { require.NoError(t, m.Close()) }()
 	fakeReader(m)
-	for _, size := range []image.Point{{4097, 1}, {1, 4097}, {5120, 2880}, {2049, 2048}, {8193, 1}} {
+	for _, size := range []image.Point{{4097, 1}, {1, 4097}, {5120, 2880}, {2049, 2048}, {8192, 1}, {8193, 1}} {
 		var buf bytes.Buffer
 		require.NoError(t, png.Encode(&buf, image.NewGray(image.Rectangle{Max: size})))
 		body := imageMessage(t, visionModel, "read", "png", 1, buf.Bytes())
@@ -146,7 +146,9 @@ func TestChatReaderLimits(t *testing.T) {
 		if size.X > 8192 {
 			want = 413
 		}
-		require.Equal(t, want, chatPost(t.Context(), m, strings.Replace(body, visionModel, ocrModel, 1)).Code, size)
+		for _, name := range []string{ocrModel, tinyModel} {
+			require.Equal(t, want, chatPost(t.Context(), m, strings.Replace(body, visionModel, name, 1)).Code, size)
+		}
 	}
 }
 

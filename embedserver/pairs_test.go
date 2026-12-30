@@ -73,41 +73,48 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	oldModel, oldProjector := ocrWeights, ocrProjector
-	t.Cleanup(func() { ocrWeights, ocrProjector = oldModel, oldProjector })
-	for _, item := range []struct {
-		asset *embedassets.Asset
-		path  string
-		data  []byte
-	}{{&ocrWeights, "/model", model}, {&ocrProjector, "/projector", projector}} {
-		item.asset.URL, item.asset.Size, item.asset.Digest = server.URL+item.path, int64(len(item.data)), fmt.Sprintf("%x", sha256.Sum256(item.data))
-	}
-	_, err := ResolveModel(t.Context(), "", " "+ocrModel+" ", false)
-	require.ErrorContains(t, err, "Options.ResolveModel")
-	result, err := (&Options{}).ResolveModel(t.Context(), ocrModel, false)
-	require.NoError(t, err)
-	padded, err := (&Options{}).ResolveModel(t.Context(), " "+ocrModel+"\n", true)
-	require.NoError(t, err)
-	require.Equal(t, result, padded)
-	paths := strings.Split(result, "\n")
-	require.Len(t, paths, 2)
-	for _, path := range paths {
-		require.True(t, filepath.IsAbs(path))
-		require.Equal(t, filepath.Join(home, ".kenn", "embeddings", "glm-ocr"), filepath.Dir(path))
-	}
-	env := engineEnv{dir: filepath.Dir(filepath.Dir(paths[0]))}
-	spec, _ := readerFor(ocrModel)
-	for i, data := range [][]byte{model, projector} {
-		_, _, err := env.resolveVision(t.Context(), spec, true)
-		require.NoError(t, err)
-		corruptReader(t, paths[i], data)
-		_, _, err = env.resolveVision(t.Context(), spec, true)
-		require.ErrorIs(t, err, errEncoderMismatch)
-		_, _, err = env.resolveVision(t.Context(), spec, false)
-		require.NoError(t, err)
-		got, err := os.ReadFile(paths[i])
-		require.NoError(t, err)
-		require.Equal(t, data, got)
+	for name, folder := range map[string]string{ocrModel: "glm-ocr", tinyModel: "pp-ocrv6-tiny"} {
+		t.Run(name, func(t *testing.T) {
+			spec, _ := readerFor(name)
+			oldModel, oldProjector := *spec.model, *spec.projector
+			t.Cleanup(func() { *spec.model, *spec.projector = oldModel, oldProjector })
+			for _, item := range []struct {
+				asset *embedassets.Asset
+				path  string
+				data  []byte
+			}{{spec.model, "/model", model}, {spec.projector, "/projector", projector}} {
+				item.asset.URL, item.asset.Size, item.asset.Digest = server.URL+item.path, int64(len(item.data)), fmt.Sprintf("%x", sha256.Sum256(item.data))
+			}
+			result, err := (&Options{}).ResolveModel(t.Context(), name, false)
+			require.NoError(t, err)
+			paths := strings.Split(result, "\n")
+			require.Len(t, paths, 2)
+			for _, path := range paths {
+				require.True(t, filepath.IsAbs(path))
+				require.Equal(t, filepath.Join(home, ".kenn", "embeddings", folder), filepath.Dir(path))
+			}
+			if name == tinyModel {
+				return
+			}
+			_, err = ResolveModel(t.Context(), "", " "+name+" ", false)
+			require.ErrorContains(t, err, "Options.ResolveModel")
+			padded, err := (&Options{}).ResolveModel(t.Context(), " "+name+"\n", true)
+			require.NoError(t, err)
+			require.Equal(t, result, padded)
+			env := engineEnv{dir: filepath.Dir(filepath.Dir(paths[0]))}
+			for i, data := range [][]byte{model, projector} {
+				_, _, err := env.resolveVision(t.Context(), spec, true)
+				require.NoError(t, err)
+				corruptReader(t, paths[i], data)
+				_, _, err = env.resolveVision(t.Context(), spec, true)
+				require.ErrorIs(t, err, errEncoderMismatch)
+				_, _, err = env.resolveVision(t.Context(), spec, false)
+				require.NoError(t, err)
+				got, err := os.ReadFile(paths[i])
+				require.NoError(t, err)
+				require.Equal(t, data, got)
+			}
+		})
 	}
 }
 

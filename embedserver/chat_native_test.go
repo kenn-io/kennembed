@@ -50,7 +50,7 @@ func nativeReader(t *testing.T, kind, name string) (*models, *reader) {
 	env.modelName = name
 	r, err := m.openReader(t.Context(), env)
 	require.NoError(t, err)
-	t.Log("cold load", time.Since(start), r.device.placement())
+	t.Log("cold load", time.Since(start), r.placement())
 	m.openReader = func(context.Context, engineEnv) (*reader, error) { return r, nil }
 	return m, r
 }
@@ -211,4 +211,58 @@ func TestNativeOCRBlank(t *testing.T) {
 	body := imageMessage(t, ocrModel, "Text Recognition:", "png", 32, data.Bytes())
 	reply := nativeChat(t, m, body)
 	require.Less(t, reply.Usage.Completion, 20)
+}
+
+func TestNativeTinyOCR(t *testing.T) {
+	m, r := nativeReader(t, "OCR", tinyModel)
+	m.onCPUText = func() { t.Error("loading tiny OCR lowered process priority") }
+	require.True(t, r.device.isCPU)
+	data, err := os.ReadFile("testdata/screenshot.png")
+	require.NoError(t, err)
+	body := imageMessage(t, tinyModel, "read", "png", 1, data[:len(data)/2])
+	requireChatError(t, chatPost(t.Context(), m, body), 415, "unsupported_content")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = r.run(ctx, "read", data, 1)
+	require.ErrorIs(t, err, context.Canceled)
+
+	read := func(img image.Image) string {
+		t.Helper()
+		var buf bytes.Buffer
+		require.NoError(t, png.Encode(&buf, img))
+		reply := nativeChat(t, m, imageMessage(t, tinyModel, "read", "png", 1, buf.Bytes()))
+		require.Zero(t, reply.Usage)
+		return reply.Choices[0].Message.Content
+	}
+	src, err := png.Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	text := read(src)
+	require.Contains(t, text, "Quarterly invoice 48213")
+	require.Contains(t, text, "Settings > Notifications")
+	line := image.NewRGBA(image.Rect(0, 0, 900, 84))
+	draw.Draw(line, line.Bounds(), src, image.Pt(120, 230), draw.Src)
+	var inkBounds image.Rectangle
+	for y := range line.Bounds().Dy() {
+		for x := range line.Bounds().Dx() {
+			if color.GrayModel.Convert(line.RGBAAt(x, y)).(color.Gray).Y < 128 {
+				inkBounds = inkBounds.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	const h = 16
+	small := image.NewRGBA(image.Rect(0, 0, inkBounds.Dx()*h/inkBounds.Dy(), h))
+	draw.BiLinear.Scale(small, small.Bounds(), line, inkBounds, draw.Src, nil)
+	require.Equal(t, "Quarterly invoice 48213", read(small))
+	t.Run("wide strip", func(t *testing.T) {
+		strip := image.NewRGBA(image.Rect(0, 0, 2000, 32))
+		draw.Draw(strip, strip.Bounds(), image.White, image.Point{}, draw.Src)
+		draw.BiLinear.Scale(strip, image.Rect(1750, 0, 2000, 32), line, image.Rect(0, 0, 650, 84), draw.Src, nil)
+		require.Equal(t, "Quarterly invoice 48213", read(strip))
+	})
+	// At a quarter of the original height, the 14-pixel letters disappear.
+	tall := image.NewRGBA(image.Rect(0, 0, 1200, 8000))
+	draw.Draw(tall, tall.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.BiLinear.Scale(tall, image.Rect(20, 7900, 290, 7925), line, line.Bounds(), draw.Src, nil)
+	require.Equal(t, "Quarterly invoice 48213", read(tall))
+	require.Empty(t, read(image.NewGray(image.Rect(0, 0, 320, 240))))
 }

@@ -359,7 +359,7 @@ if args.os == 'windows':
     for dll in ('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
         shutil.copy2(candidates[-1] / dll, root / dll)
     download('https://aka.ms/VCRedistLicense', root / 'Visual-C++-Runtime-License.html')
-# The server's optional face models retain their distribution notices.
-for notice in ('AuraFace-LICENSE', 'YuNet-LICENSE'):
+# The server's image models retain their distribution notices.
+for notice in ('AuraFace-LICENSE', 'YuNet-LICENSE', 'PP-OCRv6-LICENSE'):
     shutil.copy2(pathlib.Path('.github/licenses') / notice, root / notice)
 print(root / output_library)

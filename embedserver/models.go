@@ -212,10 +212,9 @@ func (m *models) getOrCreateTextSlot(ctx context.Context, key string) (*textSlot
 func (s *textSlot) close() error {
 	s.lock <- struct{}{}
 	defer func() { <-s.lock }()
-	var err error
-	s.closeReader()
+	err := s.closeReader()
 	if s.vision != nil {
-		err = s.vision.Close()
+		err = errors.Join(err, s.vision.Close())
 		s.vision = nil
 	}
 	if s.model != nil {
@@ -519,7 +518,7 @@ func (m *models) Close() error {
 	var loadedText []*model
 	var err error
 	for _, slot := range textSlots {
-		slot.closeReader()
+		err = errors.Join(err, slot.closeReader())
 		if slot.model != nil {
 			loadedText = append(loadedText, slot.model)
 			if slot.vision != nil {

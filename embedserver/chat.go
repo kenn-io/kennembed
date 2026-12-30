@@ -80,7 +80,7 @@ func chatImage(w http.ResponseWriter, url string, spec readerSpec) ([]byte, bool
 		return nil, false
 	}
 	edge := maxPairEdge
-	if spec.name == ocrModel {
+	if spec.name != visionModel {
 		edge = maxOCREdge
 	}
 	if len(raw) > maxPairBytes || cfg.Width > edge || cfg.Height > edge || (spec.name == visionModel && cfg.Width > maxChatPixels/cfg.Height) {

@@ -6,7 +6,9 @@ faces. Installed models work offline.
 
 Use `--resolve-model Qwen/Qwen3-VL-2B-Instruct-GGUF:Q8_0` to download the image reader, then send images to `/v1/chat/completions` for descriptions and visible text. Send one inline JPEG or PNG up to 20 MiB, 4,194,304 pixels, and 4,096 pixels per side. The reader shrinks large images and may miss small print.
 
-Chat responses default to 1,024 output tokens. Set `max_completion_tokens` for longer results and check `finish_reason` for `length`, which indicates truncation.
+Chat responses default to 1,024 output tokens. Set `max_completion_tokens` for longer results and check `finish_reason` for `length`, which indicates truncation. PP-OCRv6 tiny always returns `stop` with zero token counts. It requires a text part without NUL characters and a positive `max_completion_tokens` if supplied, but neither value changes the text it returns.
+
+For screenshot text on the CPU, set `model` to `PaddlePaddle/PP-OCRv6_tiny`. It reads level text only. It runs on the CPU even when a GPU is available and accepts JPEG and PNG images up to 20 MiB and 8,192 pixels per side. Run `kennembed --resolve-model PaddlePaddle/PP-OCRv6_tiny` to download both files (6.2 MB) ahead of time.
 
 Use `kennembed --resolve-model ggml-org/GLM-OCR-GGUF:Q8_0` to download GLM-OCR ahead of time. GLM-OCR reads screenshot text with the prompt `Text Recognition:`. It accepts JPEG and PNG images up to 20 MiB and 8,192 pixels per side. It shrinks large screenshots and may miss small text. Its first download is about 1.4 GB, and alternating it with embeddings reloads models under the default limit.
 
