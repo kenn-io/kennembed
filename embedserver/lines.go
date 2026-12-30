@@ -78,9 +78,9 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 }
 
 // Consume the score map. Join pixels across a one-pixel gap, as RapidOCR's 2×2 dilation does.
-func textGroups(scores []float32, w int, sx, sy float64) [][]point {
+func detectLines(scores []float32, w int, sx, sy float64) []textLine {
 	h := len(scores) / w
-	var groups [][]point
+	var boxes []textLine
 	var queue []int
 	for i, score := range scores {
 		if score <= 0.3 {
@@ -89,8 +89,11 @@ func textGroups(scores []float32, w int, sx, sy float64) [][]point {
 		queue = append(queue[:0], i)
 		scores[i] = 0
 		sum := float64(score)
+		minX, maxX, minY, maxY := w, 0, h, 0
 		for j := 0; j < len(queue); j++ {
 			x, y := queue[j]%w, queue[j]/w
+			minX, maxX = min(minX, x), max(maxX, x)
+			minY, maxY = min(minY, y), max(maxY, y)
 			for v := max(0, y-2); v <= min(h-1, y+2); v++ {
 				for u := max(0, x-2); u <= min(w-1, x+2); u++ {
 					k := v*w + u
@@ -105,23 +108,8 @@ func textGroups(scores []float32, w int, sx, sy float64) [][]point {
 		if sum < 0.5*float64(len(queue)) {
 			continue
 		}
-		group := make([]point, len(queue))
-		for j, k := range queue {
-			group[j] = point{float64(k%w) * sx, float64(k/w) * sy}
-		}
-		groups = append(groups, group)
-	}
-	return groups
-}
-
-func detectLines(scores []float32, w int, sx, sy float64) []textLine {
-	var boxes []textLine
-	for _, g := range textGroups(scores, w, sx, sy) {
-		left, right, top, bottom := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
-		for _, p := range g {
-			left, right = min(left, p.x), max(right, p.x)
-			top, bottom = min(top, p.y), max(bottom, p.y)
-		}
+		left, right := float64(minX)*sx, float64(maxX)*sx
+		top, bottom := float64(minY)*sy, float64(maxY)*sy
 		// The dilation also adds a detector pixel to each box's right and bottom.
 		width, height := right-left+sx, bottom-top+sy
 		if width < 3*sx || height < 3*sy {
