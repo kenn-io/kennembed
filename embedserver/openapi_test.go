@@ -60,7 +60,10 @@ func wireSchema(t *testing.T, value any) *jsonschema.Schema {
 	}
 	switch value.(type) {
 	case chatRequest:
-		s.Properties["model"].Enum = []any{visionModel, ocrModel, tinyModel}
+		model := s.Properties["model"]
+		for _, spec := range readers {
+			model.Enum = append(model.Enum, spec.name)
+		}
 		s.Properties["max_completion_tokens"].Minimum = new(1.0)
 		messages := s.Properties["messages"]
 		messages.Type, messages.Types = "array", nil
