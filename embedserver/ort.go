@@ -83,7 +83,7 @@ func openORTWith(library, model string, accel *provider) (_ *ort, err error) {
 				return nil, err
 			}
 		}
-	} else if err := o.limitThreads(options); err != nil {
+	} else if err := o.configureCPUOptions(options); err != nil {
 		return nil, err
 	}
 	path, hold, err := modelPath(model)
@@ -265,6 +265,15 @@ func cpuThreadLimit() (int, error) {
 		physical = runtime.NumCPU()
 	}
 	return intraOpThreads(runtime.GOMAXPROCS(0), quota, physical), nil
+}
+
+// configureCPUOptions limits threads and turns off the memory arena, which
+// would keep the largest request's memory while the session is idle.
+func (o *ort) configureCPUOptions(options uintptr) error {
+	if err := o.rt.check(o.rt.disableCPUMemArena(options)); err != nil {
+		return err
+	}
+	return o.limitThreads(options)
 }
 
 // limitThreads applies CPU limits, which ORT's default thread count ignores.

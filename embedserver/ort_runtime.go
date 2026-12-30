@@ -55,6 +55,7 @@ type ortRuntime struct {
 	createOptions            func(*uintptr) uintptr                                                                  // 10
 	cloneOptions             func(uintptr, *uintptr) uintptr                                                         // 12
 	enableProfiling          func(uintptr, unsafe.Pointer) uintptr                                                   // 14
+	disableCPUMemArena       func(uintptr) uintptr                                                                   // 19
 	setOptimization          func(uintptr, int32) uintptr                                                            // 23
 	setIntraOp               func(uintptr, int32) uintptr                                                            // 24
 	createTensor             func(uintptr, []int64, uintptr, int32, *uintptr) uintptr                                // 48
@@ -139,6 +140,19 @@ func openORTRuntime(library string) (_ *ortRuntime, err error) {
 	}
 	rt.table = table
 	api := unsafe.Slice((*uintptr)(table), 410)
+	rt.registerAPI(api)
+
+	if err := rt.check(rt.createEnv(3, "kit-embed", &rt.env)); err != nil {
+		return nil, err
+	}
+	if err := rt.check(rt.getAllocator(&rt.allocator)); err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+// registerAPI binds the function table slots this package calls.
+func (rt *ortRuntime) registerAPI(api []uintptr) {
 	purego.RegisterFunc(&rt.errorMessage, api[2])
 	purego.RegisterFunc(&rt.createEnv, api[3])
 	purego.RegisterFunc(&rt.createSession, api[7])
@@ -146,6 +160,7 @@ func openORTRuntime(library string) (_ *ortRuntime, err error) {
 	purego.RegisterFunc(&rt.createOptions, api[10])
 	purego.RegisterFunc(&rt.cloneOptions, api[12])
 	purego.RegisterFunc(&rt.enableProfiling, api[14])
+	purego.RegisterFunc(&rt.disableCPUMemArena, api[19])
 	purego.RegisterFunc(&rt.setOptimization, api[23])
 	purego.RegisterFunc(&rt.setIntraOp, api[24])
 	purego.RegisterFunc(&rt.createTensor, api[48])
@@ -170,14 +185,6 @@ func openORTRuntime(library string) (_ *ortRuntime, err error) {
 	purego.RegisterFunc(&rt.sessionEpGraphAssignment, api[407])
 	purego.RegisterFunc(&rt.epSubgraphEpName, api[408])
 	purego.RegisterFunc(&rt.epSubgraphNodes, api[409])
-
-	if err := rt.check(rt.createEnv(3, "kit-embed", &rt.env)); err != nil {
-		return nil, err
-	}
-	if err := rt.check(rt.getAllocator(&rt.allocator)); err != nil {
-		return nil, err
-	}
-	return rt, nil
 }
 
 func (rt *ortRuntime) check(status uintptr) error {
