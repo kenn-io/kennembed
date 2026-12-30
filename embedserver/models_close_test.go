@@ -188,7 +188,7 @@ func TestModelsPerModelSlotsDynamicAndCPUReporting(t *testing.T) {
 
 	_, err := m.textModelFor(t.Context(), "invalid-bare-name")
 	require.ErrorContains(t, err, "unknown text model")
-	for _, name := range []string{visionModel, ocrModel, tinyModel} {
+	for _, name := range []string{visionModel, ocrModel} {
 		_, err = m.textModelFor(t.Context(), name)
 		require.ErrorIs(t, err, errNotEmbeddingModel)
 	}

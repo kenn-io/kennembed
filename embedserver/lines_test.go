@@ -12,7 +12,10 @@ func TestDetectLines(t *testing.T) {
 	scores := make([]float32, w*44)
 	for y := 4; y <= 9; y++ {
 		for x := 10; x <= 50; x++ {
-			scores[y*w+x] = 0.9
+			// A single missed column between letters shouldn't split a word.
+			if x != 30 {
+				scores[y*w+x] = 0.9
+			}
 			scores[(y+12)*w+x] = 0.4
 		}
 	}
@@ -50,18 +53,4 @@ func TestReadingOrder(t *testing.T) {
 		{x: 200, y: 27, h: 24.55, text: "four"},
 	}
 	require.Equal(t, "one two\nthree four", readingOrder(closeRows))
-}
-
-func TestLineWithDetectorGap(t *testing.T) {
-	// A single missed column between letters shouldn't split a word.
-	scores := make([]float32, 32*12)
-	for y := 2; y < 10; y++ {
-		for x := 2; x < 30; x++ {
-			if x != 15 {
-				scores[y*32+x] = 1
-			}
-		}
-	}
-	boxes := detectLines(scores, 32, 1, 1)
-	require.Len(t, boxes, 1)
 }

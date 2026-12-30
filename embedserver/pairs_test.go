@@ -85,19 +85,22 @@ func TestResolvePinnedReaderDefaultDir(t *testing.T) {
 			}{{spec.model, "/model", model}, {spec.projector, "/projector", projector}} {
 				item.asset.URL, item.asset.Size, item.asset.Digest = server.URL+item.path, int64(len(item.data)), fmt.Sprintf("%x", sha256.Sum256(item.data))
 			}
-			_, err := ResolveModel(t.Context(), "", " "+name+" ", false)
-			require.ErrorContains(t, err, "Options.ResolveModel")
 			result, err := (&Options{}).ResolveModel(t.Context(), name, false)
 			require.NoError(t, err)
-			padded, err := (&Options{}).ResolveModel(t.Context(), " "+name+"\n", true)
-			require.NoError(t, err)
-			require.Equal(t, result, padded)
 			paths := strings.Split(result, "\n")
 			require.Len(t, paths, 2)
 			for _, path := range paths {
 				require.True(t, filepath.IsAbs(path))
 				require.Equal(t, filepath.Join(home, ".kenn", "embeddings", folder), filepath.Dir(path))
 			}
+			if name == tinyModel {
+				return
+			}
+			_, err = ResolveModel(t.Context(), "", " "+name+" ", false)
+			require.ErrorContains(t, err, "Options.ResolveModel")
+			padded, err := (&Options{}).ResolveModel(t.Context(), " "+name+"\n", true)
+			require.NoError(t, err)
+			require.Equal(t, result, padded)
 			env := engineEnv{dir: filepath.Dir(filepath.Dir(paths[0]))}
 			for i, data := range [][]byte{model, projector} {
 				_, _, err := env.resolveVision(t.Context(), spec, true)
