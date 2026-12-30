@@ -24,8 +24,8 @@ func TestDetectLines(t *testing.T) {
 	boxes, angle := detectLines(scores, w, 2, 3)
 	require.Zero(t, angle)
 	require.Len(t, boxes, 1)
-	extra := 1.6 * 80 * 15 / 95
-	require.Equal(t, textLine{x: 60, y: 19.5, w: 80 + extra, h: 15 + extra}, boxes[0])
+	extra := 1.6 * 82 * 18 / 100
+	require.Equal(t, textLine{x: 61, y: 21, w: 82 + extra, h: 18 + extra}, boxes[0])
 
 	for x := 0; x <= 100; x++ {
 		for y := 5; y <= 10; y++ {
@@ -42,10 +42,10 @@ func TestDetectLines(t *testing.T) {
 	require.Zero(t, boxes[1].angle)
 	require.Zero(t, boxes[2].angle)
 	require.InDelta(t, math.Atan(0.1)/2, angle, 0.002)
-	require.InDelta(t, 50, boxes[0].x, 0.2)
-	require.InDelta(t, 12.5, boxes[0].y, 0.2)
-	require.InDelta(t, 109.5, boxes[0].w, 0.5)
-	require.InDelta(t, 14.8, boxes[0].h, 0.5)
+	require.InDelta(t, 50.5, boxes[0].x, 0.2)
+	require.InDelta(t, 13, boxes[0].y, 0.2)
+	require.InDelta(t, 112.4, boxes[0].w, 0.5)
+	require.InDelta(t, 17.3, boxes[0].h, 0.5)
 }
 
 func TestDecodeLine(t *testing.T) {
@@ -97,4 +97,18 @@ type trackedPage struct {
 func (p *trackedPage) Bounds() image.Rectangle {
 	p.used = true
 	return p.Image.Bounds()
+}
+
+func TestLineWithDetectorGap(t *testing.T) {
+	// A single missed column between letters shouldn't split a word.
+	scores := make([]float32, 32*12)
+	for y := 2; y < 10; y++ {
+		for x := 2; x < 30; x++ {
+			if x != 15 {
+				scores[y*32+x] = 1
+			}
+		}
+	}
+	boxes, _ := detectLines(scores, 32, 1, 1)
+	require.Len(t, boxes, 1)
 }

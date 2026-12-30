@@ -81,7 +81,7 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 	return completion{text: readingOrder(lines, rowAngle), reason: "stop"}, ctx.Err()
 }
 
-// Consume the score map, marking pixels as soon as they enter the flood fill.
+// Consume the score map. Join pixels across a one-pixel gap, as RapidOCR's 2×2 dilation does.
 func textGroups(scores []float32, w int, sx, sy float64) [][]point {
 	h := len(scores) / w
 	var groups [][]point
@@ -95,8 +95,8 @@ func textGroups(scores []float32, w int, sx, sy float64) [][]point {
 		sum := float64(score)
 		for j := 0; j < len(queue); j++ {
 			x, y := queue[j]%w, queue[j]/w
-			for v := max(0, y-1); v <= min(h-1, y+1); v++ {
-				for u := max(0, x-1); u <= min(w-1, x+1); u++ {
+			for v := max(0, y-2); v <= min(h-1, y+2); v++ {
+				for u := max(0, x-2); u <= min(w-1, x+2); u++ {
 					k := v*w + u
 					if scores[k] > 0.3 {
 						sum += float64(scores[k])
@@ -159,13 +159,14 @@ func detectLines(scores []float32, w int, sx, sy float64) ([]textLine, float64) 
 			left, right = min(left, x), max(right, x)
 			top, bottom = min(top, y), max(bottom, y)
 		}
-		width, height := right-left, bottom-top
+		// The dilation also adds a detector pixel to each box's right and bottom.
+		width, height := right-left+sx, bottom-top+sy
 		if width < 3*sx || height < 3*sy {
 			continue
 		}
 		// Expand both ends by 1.6 times the area divided by the perimeter.
 		extra := 1.6 * width * height / (width + height)
-		x, y := (left+right)/2, (top+bottom)/2
+		x, y := (left+right+sx)/2, (top+bottom+sy)/2
 		boxes = append(boxes, textLine{x: cos*x - sin*y, y: sin*x + cos*y, w: width + extra, h: height + extra, angle: angle})
 		if long && angle > -math.Pi/4 {
 			angles = append(angles, angle)
