@@ -213,7 +213,7 @@ func readingOrder(lines []textLine, rowAngle float64) string {
 	var rows []string
 	for len(lines) > 0 {
 		n := 1
-		for n < len(lines) && lines[n].y-lines[0].y < lines[n].h/2 {
+		for n < len(lines) && lines[n].y-lines[0].y < lines[n].h/3 {
 			n++
 		}
 		row := lines[:n]

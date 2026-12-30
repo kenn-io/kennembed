@@ -69,6 +69,13 @@ func TestReadingOrder(t *testing.T) {
 		{x: 10, y: 11, h: 10, text: "one"},
 	}
 	require.Equal(t, "one two\nthree four", readingOrder(lines, 0))
+	closeRows := []textLine{
+		{x: 60, y: 15, h: 24.55, text: "one"},
+		{x: 200, y: 15, h: 24.55, text: "two"},
+		{x: 60, y: 27, h: 24.55, text: "three"},
+		{x: 200, y: 27, h: 24.55, text: "four"},
+	}
+	require.Equal(t, "one two\nthree four", readingOrder(closeRows, 0))
 	tilted := []textLine{{x: 900, y: 0, h: 24, text: "right"}, {x: 0, y: 16, h: 24, text: "left"}}
 	require.Equal(t, "left right", readingOrder(tilted, -math.Pi/180))
 }
