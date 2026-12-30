@@ -33,22 +33,13 @@ func openReader(ctx context.Context, env engineEnv) (*reader, error) {
 		return nil, err
 	}
 	if env.modelName == tinyModel {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		det, err := openORT(env.library, model)
 		if err != nil {
 			return nil, err
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, errors.Join(err, det.Close())
-		}
 		rec, err := openORT(env.library, projector)
 		if err != nil {
 			return nil, errors.Join(err, det.Close())
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, errors.Join(err, det.Close(), rec.Close())
 		}
 		return &reader{lines: &lineReader{det, rec}, device: llamaDevice{isCPU: true}}, nil
 	}

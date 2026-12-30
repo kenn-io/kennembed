@@ -27,18 +27,15 @@ type lineReader struct {
 }
 
 type textLine struct {
-	x, y        float64 // center in the source image
-	w, h, angle float64
-	text        string
+	x, y float64 // center in the source image
+	w, h float64
+	text string
 }
 
 func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return completion{}, errReaderInput
-	}
-	if err := ctx.Err(); err != nil {
-		return completion{}, err
 	}
 	width, height := float64(src.Bounds().Dx()), float64(src.Bounds().Dy())
 	// Include padding in the area limit. The detector needs at least one
@@ -54,19 +51,18 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 	if err != nil {
 		return completion{}, err
 	}
-	boxes, rowAngle := detectLines(scores[0], w, width/float64(w), height/float64(h))
+	boxes := detectLines(scores[0], w, width/float64(w), height/float64(h))
 	var lines []textLine
 	for _, box := range boxes {
 		if err := ctx.Err(); err != nil {
 			return completion{}, err
 		}
-		// Rotate the page back and stretch just this box to the recognizer's stride.
+		// Stretch just this box to the recognizer's stride.
 		const height = 48
 		steps := int(math.Ceil(height * box.w / box.h / 8))
 		width := steps * 8
 		sx, sy := float64(width)/box.w, height/box.h
-		sin, cos := math.Sincos(box.angle)
-		transform := f64.Aff3{cos * sx, sin * sx, (box.w/2 - cos*box.x - sin*box.y) * sx, -sin * sy, cos * sy, (box.h/2 + sin*box.x - cos*box.y) * sy}
+		transform := f64.Aff3{sx, 0, (box.w/2 - box.x) * sx, 0, sy, (box.h/2 - box.y) * sy}
 		crop := image.NewRGBA(image.Rect(0, 0, width, height))
 		draw.BiLinear.Transform(crop, transform, src, src.Bounds(), draw.Src, nil)
 		out, err := r.recognizer.runFloat(ctx, "x", []int64{1, 3, height, int64(width)}, bgrPlanes(crop, true), []string{"fetch_name_0"}, []int{steps * len(tinyClasses)}, []int64{1, int64(steps), int64(len(tinyClasses))})
@@ -78,7 +74,7 @@ func (r *lineReader) read(ctx context.Context, data []byte) (completion, error) 
 			lines = append(lines, box)
 		}
 	}
-	return completion{text: readingOrder(lines, rowAngle), reason: "stop"}, ctx.Err()
+	return completion{text: readingOrder(lines), reason: "stop"}, ctx.Err()
 }
 
 // Consume the score map. Join pixels across a one-pixel gap, as RapidOCR's 2×2 dilation does.
@@ -118,46 +114,13 @@ func textGroups(scores []float32, w int, sx, sy float64) [][]point {
 	return groups
 }
 
-// Short words don't have a reliable baseline. Only rotate groups whose
-// spread along the major axis is more than three times that across it.
-func lineAngle(g []point) (float64, bool) {
-	var x, y float64
-	for _, p := range g {
-		x += p.x
-		y += p.y
-	}
-	x /= float64(len(g))
-	y /= float64(len(g))
-	var xx, xy, yy float64
-	for _, p := range g {
-		dx, dy := p.x-x, p.y-y
-		xx += dx * dx
-		xy += dx * dy
-		yy += dy * dy
-	}
-	d := math.Hypot(xx-yy, 2*xy)
-	if xx+yy+d <= 9*(xx+yy-d) {
-		return 0, false
-	}
-	angle := math.Atan2(2*xy, xx-yy) / 2
-	// Read vertical labels bottom to top.
-	if angle > math.Pi/4 {
-		angle -= math.Pi
-	}
-	return angle, true
-}
-
-func detectLines(scores []float32, w int, sx, sy float64) ([]textLine, float64) {
+func detectLines(scores []float32, w int, sx, sy float64) []textLine {
 	var boxes []textLine
-	var angles []float64
 	for _, g := range textGroups(scores, w, sx, sy) {
-		angle, long := lineAngle(g)
-		sin, cos := math.Sincos(angle)
 		left, right, top, bottom := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
 		for _, p := range g {
-			x, y := cos*p.x+sin*p.y, cos*p.y-sin*p.x
-			left, right = min(left, x), max(right, x)
-			top, bottom = min(top, y), max(bottom, y)
+			left, right = min(left, p.x), max(right, p.x)
+			top, bottom = min(top, p.y), max(bottom, p.y)
 		}
 		// The dilation also adds a detector pixel to each box's right and bottom.
 		width, height := right-left+sx, bottom-top+sy
@@ -167,17 +130,9 @@ func detectLines(scores []float32, w int, sx, sy float64) ([]textLine, float64) 
 		// Expand both ends by 1.6 times the area divided by the perimeter.
 		extra := 1.6 * width * height / (width + height)
 		x, y := (left+right+sx)/2, (top+bottom+sy)/2
-		boxes = append(boxes, textLine{x: cos*x - sin*y, y: sin*x + cos*y, w: width + extra, h: height + extra, angle: angle})
-		if long && angle > -math.Pi/4 {
-			angles = append(angles, angle)
-		}
+		boxes = append(boxes, textLine{x: x, y: y, w: width + extra, h: height + extra})
 	}
-	if len(angles) == 0 {
-		return boxes, 0
-	}
-	slices.Sort(angles)
-	n := len(angles)
-	return boxes, (angles[(n-1)/2] + angles[n/2]) / 2
+	return boxes
 }
 
 func decodeLine(scores []float32) string {
@@ -204,11 +159,7 @@ func decodeLine(scores []float32) string {
 	return strings.TrimSpace(text.String())
 }
 
-func readingOrder(lines []textLine, rowAngle float64) string {
-	sin, cos := math.Sincos(rowAngle)
-	for i, line := range lines {
-		lines[i].x, lines[i].y = cos*line.x+sin*line.y, cos*line.y-sin*line.x
-	}
+func readingOrder(lines []textLine) string {
 	slices.SortFunc(lines, func(a, b textLine) int { return cmp.Compare(a.y, b.y) })
 	var rows []string
 	for len(lines) > 0 {
