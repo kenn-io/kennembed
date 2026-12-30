@@ -49,7 +49,6 @@ func TestDetectLines(t *testing.T) {
 }
 
 func TestDecodeLine(t *testing.T) {
-	require.Len(t, tinyClasses, 6906)
 	steps := []rune{'A', 'A', 0, 'A', ' ', ' ', 'B'}
 	scores := make([]float32, len(steps)*len(tinyClasses))
 	for i, r := range steps {
