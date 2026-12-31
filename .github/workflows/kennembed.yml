@@ -156,7 +156,7 @@ jobs:
             -e KIT_EMBED_TEST_ARCHIVE=/archive.tar.gz \
             -e KIT_EMBED_TEST_DIR=/models \
             -w /src/cmd/kennembed \
-            ubuntu:22.04 \
+            ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f \
             bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
@@ -195,7 +195,7 @@ jobs:
           docker run --rm \
             -v "${bundle}:/bundle:ro" \
             -v "${cuda_pack}:/cuda-pack:ro" \
-            ubuntu:24.04 \
+            ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
             bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
