@@ -79,6 +79,12 @@
       "groupSlug": "libgomp"
     },
     {
+      "description": ["The release tags start with v, and the version in mise.toml does not."],
+      "matchManagers": ["mise"],
+      "matchPackageNames": ["oasdiff/oasdiff"],
+      "extractVersion": "^v(?<version>.+)$"
+    },
+    {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
       "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
       "groupName": "kenn-io dependencies",
