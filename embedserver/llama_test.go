@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unsafe"
@@ -15,7 +16,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kennembed/internal/embedtest"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
+
+// The CUDA backend that kit downloads loads into the bundled llama.cpp, so both
+// must come from one build. No CI runner has a GPU to catch a mismatch.
+func TestBundledLlamaMatchesKitCUDAPack(t *testing.T) {
+	script, err := os.ReadFile("../.github/scripts/stage-onnx.py")
+	require.NoError(t, err)
+	release := regexp.MustCompile(`(?m)^llama_release = '(b\d+)'`).FindSubmatch(script)
+	require.Len(t, release, 2)
+	for _, platform := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}} {
+		pack, ok := embedassets.GPUPackByName(embedassets.PackLlamaCUDA, platform[0], platform[1])
+		require.True(t, ok, platform)
+		require.NotEmpty(t, pack.Archives, platform)
+		for _, archive := range pack.Archives {
+			assert.Contains(t, archive.URL, "/"+string(release[1])+"/")
+		}
+	}
+}
 
 func TestLlamaABIAssumptions(t *testing.T) {
 	assert.Equal(t, uintptr(llamaModelParamsSize), unsafe.Sizeof(llamaModelParams{}))
