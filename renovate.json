@@ -29,7 +29,7 @@
       "groupSlug": "docker-images"
     },
     {
-      "matchPackageNames": ["golangci/golangci-lint", "github.com/rhysd/actionlint", "github.com/oasdiff/oasdiff"],
+      "matchPackageNames": ["golangci/golangci-lint", "rhysd/actionlint", "oasdiff/oasdiff"],
       "groupName": "Developer tools",
       "groupSlug": "dev-tools"
     },
@@ -110,14 +110,8 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^Makefile$/", "/^\\.github/workflows/ci\\.yml$/"],
-      "matchStrings": ["go run (?<depName>github\\.com/[^/\\s@]+/[^/\\s@]+)\\S*@(?<currentValue>v\\S+)"],
-      "datasourceTemplate": "go"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/", "/^renovate\\.json$/"],
-      "matchStrings": ["(?:gh-actions-lock --pin |\"ghActionsLock\": \")(?<currentValue>v[\\d.]+)"],
+      "managerFilePatterns": ["/^renovate\\.json$/"],
+      "matchStrings": ["\"ghActionsLock\": \"(?<currentValue>v[\\d.]+)"],
       "depNameTemplate": "github/gh-actions-lock",
       "datasourceTemplate": "github-releases"
     },
