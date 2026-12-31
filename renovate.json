@@ -1,21 +1,132 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Model files, their pinned Hugging Face revisions, and the test photographs are not tracked. New weights change the embeddings, so stored vectors no longer match new queries. Update them by hand, with a new model ID."
+  ],
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
+  "osvVulnerabilityAlerts": true,
   "prCreation": "not-pending",
-  "enabledManagers": ["custom.regex", "dockerfile"],
+  "constraints": {
+    "ghActionsLock": "v0.3.0"
+  },
   "packageRules": [
+    {
+      "matchManagers": ["gomod"],
+      "groupName": "Go dependencies",
+      "groupSlug": "go-dependencies",
+      "postUpdateOptions": ["gomodUpdateImportPaths", "gomodTidy"]
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
     {
       "matchManagers": ["dockerfile"],
       "groupName": "Docker images",
       "groupSlug": "docker-images"
     },
     {
+      "matchPackageNames": ["golangci/golangci-lint", "github.com/rhysd/actionlint", "github.com/oasdiff/oasdiff"],
+      "groupName": "Developer tools",
+      "groupSlug": "dev-tools"
+    },
+    {
+      "description": ["CI checks actions.lock with this tool, and Renovate regenerates the file with the version in constraints."],
+      "matchPackageNames": ["github/gh-actions-lock"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": ["The workflows and the README name the same Bun."],
+      "matchPackageNames": ["bun"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
+    },
+    {
       "description": ["The Ubuntu release sets the oldest glibc that the bundles support, so only its digest updates."],
+      "matchDatasources": ["docker"],
       "matchPackageNames": ["ubuntu"],
       "matchUpdateTypes": ["major", "minor", "patch"],
       "enabled": false
+    },
+    {
+      "description": [
+        "llama.cpp marks its builds as pre-releases, so ignoreUnstable is off.",
+        "CI fails until someone finishes the branch. Update go.kenn.io/kit in go.mod to a release that pins the same build. Replace the SHA-256 values in stage-onnx.py and the CUDA archive's in kennembed.yml. Recheck the struct layout in embedserver/llama.go, then follow the llama.cpp steps in embedserver/INVARIANTS.md."
+      ],
+      "matchPackageNames": ["ggml-org/llama.cpp"],
+      "groupName": "llama.cpp",
+      "groupSlug": "llama-cpp",
+      "ignoreUnstable": false
+    },
+    {
+      "description": [
+        "CI fails until someone finishes the branch. Update go.kenn.io/kit in go.mod to a release that names the same library version. Replace the SHA-256 values in stage-onnx.py. Recheck the function table in embedserver/ort_runtime.go."
+      ],
+      "matchPackageNames": ["Microsoft.ML.OnnxRuntime"],
+      "groupName": "ONNX Runtime",
+      "groupSlug": "onnx-runtime"
+    },
+    {
+      "description": [
+        "CI fails until someone finishes the branch. Replace the conda-forge build string and SHA-256 for both architectures in stage-onnx.py."
+      ],
+      "matchPackageNames": ["conda-forge/libgomp"],
+      "groupName": "libgomp",
+      "groupSlug": "libgomp"
+    },
+    {
+      "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
+      "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
+      "groupName": "kenn-io dependencies",
+      "groupSlug": "kenn-io-dependencies"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/scripts/stage-onnx\\.py$/", "/^\\.github/workflows/kennembed\\.yml$/"],
+      "matchStrings": ["(?:llama_release = '|llama-|/download/)(?<currentValue>b\\d+)"],
+      "depNameTemplate": "ggml-org/llama.cpp",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^b(?<minor>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/scripts/stage-onnx\\.py$/"],
+      "matchStrings": ["onnxruntime(?:\\.so)?[./](?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "Microsoft.ML.OnnxRuntime",
+      "datasourceTemplate": "nuget"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/scripts/stage-onnx\\.py$/"],
+      "matchStrings": ["'libgomp-(?<currentValue>\\d+\\.\\d+\\.\\d+)-"],
+      "depNameTemplate": "conda-forge/libgomp",
+      "datasourceTemplate": "conda"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/", "/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["go run (?<depName>github\\.com/[^/\\s@]+/[^/\\s@]+)\\S*@(?<currentValue>v\\S+)"],
+      "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/", "/^renovate\\.json$/"],
+      "matchStrings": ["(?:gh-actions-lock --pin |\"ghActionsLock\": \")(?<currentValue>v[\\d.]+)"],
+      "depNameTemplate": "github/gh-actions-lock",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^README\\.md$/"],
+      "matchStrings": ["Bun (?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "bun",
+      "datasourceTemplate": "npm"
     }
   ]
 }
