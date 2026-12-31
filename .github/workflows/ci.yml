@@ -44,3 +44,23 @@ jobs:
         run: make openapi-breaking
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
+  bundles:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/kennembed.yml
+  # Branch rules require only this check. Add every new pull request job to needs.
+  gate:
+    name: CI gate
+    needs: [check, bundles]
+    # Without always(), a failed job skips this one, and GitHub counts a skipped check as passing.
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          CHECK: ${{ needs.check.result }}
+          BUNDLES: ${{ needs.bundles.result }}
+        run: |
+          echo "check=$CHECK bundles=$BUNDLES"
+          test "$CHECK" = success
+          test "$BUNDLES" = success
