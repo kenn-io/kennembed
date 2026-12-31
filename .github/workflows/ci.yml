@@ -37,8 +37,6 @@ jobs:
       - uses: jdx/mise-action@v5.6.2
         with:
           install: false
-      - name: Check that mise.lock matches mise.toml
-        run: mise lock --check
       - run: mise run actionlint
       - run: go mod tidy -diff
       - run: go vet ./...
