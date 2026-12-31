@@ -1,8 +1,7 @@
 name: kennembed release bundles
+# ci.yml calls this for pull requests, and release.yml calls it for version tags.
 on:
-  pull_request:
-  push:
-    tags: ['v*']
+  workflow_call:
 permissions:
   contents: read
 env:
@@ -241,27 +240,3 @@ jobs:
         with:
           name: release
           path: dist/*
-  publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [manifest, arm64]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: release
-          path: dist
-      - name: Publish kennembed separately from Kit
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          notes=()
-          if [[ -f release-notes.md ]]; then
-            notes=(--notes-file release-notes.md)
-          fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
-            "${notes[@]}" kennembed_* SHA256SUMS bundles.go
