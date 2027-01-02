@@ -15,7 +15,7 @@ openapi-breaking:
 	fi; \
 	tmp=$$(mktemp -d); trap 'rm -f "$$tmp/base.json"; rmdir "$$tmp"' EXIT; \
 	git show "$$base:$$spec" > "$$tmp/base.json"; \
-	go run github.com/oasdiff/oasdiff@v1.31.0 breaking --fail-on ERR "$$tmp/base.json" "$$spec"
+	mise run oasdiff -- breaking --fail-on ERR "$$tmp/base.json" "$$spec"
 
 .PHONY: web build
 web:

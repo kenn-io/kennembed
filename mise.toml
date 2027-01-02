@@ -1,0 +1,17 @@
+# The oldest release tested that reads this lockfile format.
+min_version = "2026.11.16"
+
+[settings]
+locked = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]
+
+[tasks.actionlint]
+description = "Lint the workflows"
+tools = { actionlint = "1.7.12" }
+run = "actionlint"
+
+[tasks.oasdiff]
+description = "Compare two versions of the API contract"
+tools = { "github:oasdiff/oasdiff" = "1.31.0" }
+run = "oasdiff"

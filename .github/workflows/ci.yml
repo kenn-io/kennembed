@@ -31,9 +31,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh extension install github/gh-actions-lock --pin v0.3.0
+          # Renovate regenerates actions.lock with this version.
+          gh extension install github/gh-actions-lock --pin "$(jq -er .constraints.ghActionsLock renovate.json)"
           gh actions-lock --verify
-      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - uses: jdx/mise-action@v5.6.2
+        with:
+          install: false
+      - run: mise run actionlint
       - run: go mod tidy -diff
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@v9.3.0
